@@ -12,13 +12,24 @@ contributed to nixpkgs.
 ## Status
 
 - Tested on NixOS 26.11 (NetBird 0.82.0) and nixpkgs master `2f1f930b`
-  (NetBird 0.83.2): evaluation checks (21 cases), render script test and a
+  (NetBird 0.83.2): evaluation checks, render script test and a
   VM test with one server and two clients (10 subtests).
 - Running in a homelab since 2026-12-05 in an unprivileged Incus (LXC)
   container behind Caddy, with Keycloak as an additional identity provider
   behind the embedded Dex. Restore from backup, start without internet,
   identity provider outage and reboot were tested.
-- Not yet submitted to nixpkgs.
+- Not yet submitted to nixpkgs. Plans and ideas: [ROADMAP.md](ROADMAP.md).
+
+## Requirements
+
+- NixOS with the `netbird-combined` package; tested with NixOS 26.11 and
+  nixpkgs master, older releases are untested.
+- A reverse proxy that terminates TLS on port 443 and forwards to port 8080
+  (gRPC over h2c, WebSocket for the relay). A Caddy example is in the manual
+  chapter.
+- The secret files on the host, for example from sops-nix or agenix.
+- For the web interface: the existing `services.netbird.server.dashboard`
+  module (static files, served by the reverse proxy).
 
 ## Usage
 
@@ -37,17 +48,15 @@ in
   services.netbird.combined = {
     enable = true;
     domain = "netbird.example.com";
-    openFirewall = true; # 8080/tcp for the reverse proxy, 3478/udp for STUN
+    openFirewall = true; # 8080/tcp for a proxy on another host, 3478/udp for STUN
     secretFiles = {
       "server.authSecret" = "/run/secrets/netbird/auth-secret";
       # base64 of exactly 32 bytes: openssl rand -base64 32
       "server.store.encryptionKey" = "/run/secrets/netbird/store-key";
       "server.auth.sessionCookieEncryptionKey" = "/run/secrets/netbird/cookie-key";
     };
-    settings.server.reverseProxy = {
-      trustedHTTPProxies = [ "127.0.0.1/32" ];
-      trustedPeers = [ "127.0.0.1/32" ];
-    };
+    # address of your reverse proxy; the default trusts only localhost
+    settings.server.reverseProxy.trustedPeers = [ "10.0.0.2/32" ];
   };
 }
 ```
@@ -76,9 +85,28 @@ in
 }
 ```
 
-The full documentation, including a Caddy example, the dashboard and a section
-on security and privacy, is in [`modules/combined.md`](modules/combined.md).
-It is written as a chapter of the NixOS manual.
+A complete, tested example with the dashboard and Caddy on one host is in
+[`examples/caddy.nix`](examples/caddy.nix).
+
+The full documentation, including a Caddy example, the dashboard, how to create
+the secrets, backups and a section on security and privacy, is in
+[`modules/combined.md`](modules/combined.md). It is written as a chapter of the
+NixOS manual.
+
+### Options
+
+| Option | Purpose |
+|---|---|
+| `enable` | run `netbird-server` |
+| `package` | package to use (default: `pkgs.netbird-combined`) |
+| `domain` | public domain behind the reverse proxy; sets defaults for the exposed address, the issuer and the dashboard redirect URIs |
+| `settings` | the server's `config.yaml` as a Nix attribute set (no secrets, it is written to the Nix store) |
+| `secretFiles` | configuration path → secret file, merged in at start (e.g. `"server.authSecret"`) |
+| `environmentFile` | file with secret `NB_*` variables |
+| `environment` | non-secret `NB_*` variables |
+| `openFirewall` | open 8080/tcp (reverse proxy) and 3478/udp (STUN) |
+
+All options are under `services.netbird.combined`.
 
 ## What the module does
 
@@ -89,6 +117,10 @@ It is written as a chapter of the NixOS manual.
   32 bytes and a plaintext owner password stop the service. netbird-server
   itself would silently replace an empty store key, which makes encrypted data
   unreadable.
+- **Safe defaults for the reverse proxy.** Only localhost may set
+  `X-Forwarded-For` unless `settings.server.reverseProxy.trustedPeers` says
+  otherwise (netbird-server alone trusts every source). The examples block the
+  owner setup (`/api/setup`) at the proxy, which is open until an owner exists.
 - **Rejects mistakes at evaluation time:** secrets in `settings` or
   `environment`, DSNs with passwords, `reverseProxy` entries that are not CIDRs
   (netbird-server drops them silently), malformed `secretFiles` keys. Warns
@@ -106,7 +138,7 @@ render script → service) and a short LINDDUN pass (personal data). The finding
 were fixed in the module and are covered by tests:
 
 - secrets cannot end up in the world-readable Nix store (through `settings`,
-  `environment` or a store path in `secretFiles`),
+  `environment`, or a store path in `secretFiles` or `environmentFile`),
 - secrets with special characters cannot inject anything into the rendered
   configuration,
 - the service refuses to start with empty or malformed secrets instead of
@@ -132,9 +164,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 ## Tests
 
 ```sh
-nix flake check              # with flakes: all checks below
+nix flake check              # with flakes: all checks below (the VM test needs KVM)
 
-nix-build tests -A eval      # without flakes: evaluation checks (21 cases)
+nix-build tests -A eval      # without flakes: evaluation checks (29 cases, incl. the example)
 nix-build tests -A render    # render script, seconds, no VM
 nix-build tests -A vm        # server and two clients, needs KVM
 ```
@@ -155,8 +187,13 @@ emptied store key stops the service instead of being replaced.
 | nixpkgs `nixos/tests/netbird.nix` | "TODO: confirm the whole solution is working end-to-end when netbird server is implemented" | VM test with server and clients |
 | [NetBird docs: GeoLite in restricted networks](https://docs.netbird.io/selfhosted/maintenance/geo-support) | server without internet access fails to start | offline default |
 | [netbirdio/netbird#5335](https://github.com/netbirdio/netbird/issues/5335) | external identity provider in the combined server | documented: add it behind the embedded Dex |
-| [NixOS/nixpkgs#499137](https://github.com/NixOS/nixpkgs/issues/499137) | Coturn port entry in the split module | not needed: the combined server has no Coturn |
 | this repository | empty store key silently replaced; invalid CIDRs silently dropped | refused at start / at evaluation |
+
+## Contributing
+
+Issues and pull requests are welcome, see [ROADMAP.md](ROADMAP.md) for what is
+planned. Please run the tests before opening a pull request. Security problems:
+[SECURITY.md](SECURITY.md).
 
 ## Credits
 

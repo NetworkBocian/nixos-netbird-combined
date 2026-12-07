@@ -17,19 +17,24 @@ proxy that terminates TLS on port 443. STUN (UDP 3478) is reached directly.
   services.netbird.combined = {
     enable = true;
     domain = "netbird.example.com";
-    openFirewall = true; # 8080/tcp for the proxy, 3478/udp for STUN
+    # openFirewall = true opens 8080/tcp (for a proxy on another host) and the
+    # STUN port; with the proxy on this host only STUN and the proxy are opened below
     secretFiles = {
       # any string
       "server.authSecret" = "/run/secrets/netbird/auth-secret";
       # base64 of exactly 32 bytes: openssl rand -base64 32
       "server.store.encryptionKey" = "/run/secrets/netbird/store-key";
+      # base64 of 16, 24 or 32 bytes
       "server.auth.sessionCookieEncryptionKey" = "/run/secrets/netbird/cookie-key";
     };
-    settings.server.reverseProxy = {
-      # only the proxy may set X-Forwarded-For
-      trustedHTTPProxies = [ "127.0.0.1/32" ];
-      trustedPeers = [ "127.0.0.1/32" ];
-    };
+    # Only the reverse proxy may set X-Forwarded-For. The default,
+    # [ "127.0.0.1/32" "::1/128" ], fits a proxy on the same host.
+    # settings.server.reverseProxy.trustedPeers = [ "10.0.0.2/32" ];
+  };
+
+  networking.firewall = {
+    allowedTCPPorts = [ 80 443 ];
+    allowedUDPPorts = [ 3478 ];
   };
 
   # Dashboard: static files of the existing dashboard module, served by the proxy
@@ -50,6 +55,12 @@ proxy that terminates TLS on port 443. STUN (UDP 3478) is reached directly.
   };
 
   services.caddy.virtualHosts."netbird.example.com".extraConfig = ''
+    # the owner setup is open until an owner exists; create the owner on the
+    # server itself. A handle with a path matcher runs before the named ones below.
+    handle /api/setup {
+      respond 403
+    }
+
     # gRPC (management, signal) over HTTP/2 without TLS
     @grpc header Content-Type application/grpc*
     handle @grpc {
@@ -72,8 +83,22 @@ proxy that terminates TLS on port 443. STUN (UDP 3478) is reached directly.
 }
 ```
 
-On the first visit of the dashboard, `/setup` creates the owner account. Further
-identity providers (for example Keycloak or any generic OIDC provider) are added
+### Creating the owner {#module-services-netbird-combined-owner}
+
+Until an owner exists, `POST /api/setup` is open to anyone who reaches the
+server and creates the owner account. The Caddy example therefore blocks this
+path; create the owner on the server itself, for example over SSH:
+
+```shell
+curl -sf -X POST http://127.0.0.1:8080/api/setup \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.com","password":"…","name":"Admin"}'
+```
+
+Alternatively, leave the path open until the owner is created and add the
+block afterwards.
+
+Further identity providers (for example Keycloak or any generic OIDC provider) are added
 in the dashboard under *Settings → Identity Providers*; they sit behind the
 embedded Dex, which cannot be replaced.
 
@@ -88,13 +113,16 @@ before every start. NetBird 0.82 reads `server.authSecret` and
 also come from [](#opt-services.netbird.combined.environmentFile)
 (`NB_AUTH_SECRET`, `NB_STORE_ENCRYPTION_KEY`).
 
-Keep `server.store.encryptionKey` together with your backups. Without it, a new
-key is generated at every start and the encrypted fields of the database (for
-example user e-mail addresses and names) become unreadable.
+The secrets can be created with `openssl rand -base64 32` (one value per file)
+and deployed with a secret manager such as sops-nix or agenix. Keep
+`server.store.encryptionKey` together with your backups: if it is lost, the
+encrypted fields of the database (for example user e-mail addresses and names)
+become unreadable.
 
 `server.auth.owner.password`, if used, must contain a bcrypt hash, for example
-from `htpasswd -nbBC 10 "" <password> | cut -d: -f2`. The service refuses to start
-with a plaintext value.
+from `nix-shell -p apacheHttpd --run 'htpasswd -nBC 10 ""' | cut -d: -f2`
+(asks for the password, so it does not end up in the shell history). The
+service refuses to start with a plaintext value.
 
 Before every start the module also checks that no secret file is empty and that
 `server.store.encryptionKey` decodes to 32 bytes. netbird-server itself would
@@ -113,6 +141,14 @@ downloaded on the first start. To refresh them, delete `GeoLite2-City_*.mmdb`
 and `geonames_*.db` in `/var/lib/netbird-server` and restart the service.
 Set `NB_DISABLE_GEOLOCATION=true` in
 [](#opt-services.netbird.combined.environment) to turn geolocation off.
+
+## Backups {#module-services-netbird-combined-backups}
+
+The state is in `/var/lib/netbird-server`. Because the service uses
+`DynamicUser=`, this is a symlink to `/var/lib/private/netbird-server`; back up
+the latter. With the default SQLite store, stop the service (or snapshot the
+file system) for a consistent copy. A backup is only usable together with the
+store key from [](#opt-services.netbird.combined.secretFiles).
 
 ## Security and privacy considerations {#module-services-netbird-combined-security}
 
@@ -133,9 +169,12 @@ What the module takes care of:
 
 What is left to the administrator:
 
-- Set `settings.server.reverseProxy.trustedPeers` (and `trustedHTTPProxies`) to
-  the address of the reverse proxy. Otherwise netbird-server accepts
-  `X-Forwarded-For` from every client.
+- Set `settings.server.reverseProxy.trustedPeers` to the address of the
+  reverse proxy if it does not run on the same host. The default trusts only
+  localhost; an empty list makes netbird-server accept `X-Forwarded-For` from
+  every client (the module warns about that).
+- Block `/api/setup` at the reverse proxy (see the Caddy example): until an
+  owner exists, anyone who reaches it can create the owner account.
 - Keep the firewall enabled: the metrics port (9090) and the legacy gRPC port
   (33073, without TLS) listen on all addresses.
 - netbird-server sends anonymous usage statistics (counts of accounts, peers,

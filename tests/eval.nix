@@ -27,6 +27,10 @@ let
   failedAssertions =
     cfg: map (a: a.message) (lib.filter (a: !a.assertion) (evalWith cfg).config.assertions);
 
+  # true if evaluating the service fails (for example a type error)
+  rejects =
+    cfg:
+    !(builtins.tryEval (builtins.deepSeq (serviceOf cfg).LoadCredential true)).success;
   hasWarning = needle: cfg: lib.any (lib.hasInfix needle) (evalWith cfg).config.warnings;
   serviceOf = cfg: (evalWith cfg).config.systemd.services.netbird-server.serviceConfig;
 
@@ -39,6 +43,23 @@ let
     };
     settings.server.reverseProxy.trustedPeers = [ "10.0.0.1/32" ];
   };
+
+  # base configuration without any reverseProxy settings (module defaults)
+  baseDefaults = removeAttrs base [ "settings" ];
+
+  # the complete example from examples/caddy.nix
+  example = import (pkgs.path + "/nixos/lib/eval-config.nix") {
+    inherit (pkgs.stdenv.hostPlatform) system;
+    modules = [
+      ../modules/combined.nix
+      ../examples/caddy.nix
+      {
+        boot.isContainer = true;
+        system.stateVersion = "26.11";
+      }
+    ];
+  };
+  exampleCaddy = example.config.services.caddy.virtualHosts."netbird.example.com".extraConfig;
 
   # true if exactly one assertion fails and its message contains `needle`
   failsWith =
@@ -113,6 +134,36 @@ let
         settings.server.stuns = [ { uri = "turn:turn.example.org:3478"; username = "u"; password = "p"; } ];
       }
     );
+    # secretFiles and environmentFile only accept absolute paths outside the
+    # Nix store (types.externalPath); evaluation must fail for a store path
+    storePathInSecretFilesRejected = rejects (
+      lib.recursiveUpdate base {
+        secretFiles."server.authSecret" = "/nix/store/1jvhxmfx4cp56q7y7p40i5lmljc9yawz-secret";
+      }
+    );
+    storePathInEnvironmentFileRejected = rejects (
+      base // { environmentFile = "/nix/store/1jvhxmfx4cp56q7y7p40i5lmljc9yawz-env"; }
+    );
+    # reverse proxy: only localhost is trusted by default, no warning;
+    # an explicitly empty list warns (netbird-server would trust everyone)
+    trustedPeersLocalhostByDefault =
+      (evalWith baseDefaults).config.services.netbird.combined.settings.server.reverseProxy.trustedPeers
+      == [
+        "127.0.0.1/32"
+        "::1/128"
+      ];
+    noProxyWarningByDefault = !(hasWarning "trustedPeers is empty" baseDefaults);
+    emptyTrustedPeersWarns = hasWarning "trustedPeers is empty" (
+      lib.recursiveUpdate base { settings.server.reverseProxy.trustedPeers = [ ]; }
+    );
+    # examples/caddy.nix evaluates to a complete system without failed assertions
+    # or warnings, blocks the owner setup and keeps port 8080 closed
+    exampleEvaluates =
+      lib.filter (a: !a.assertion) example.config.assertions == [ ]
+      && example.config.warnings == [ ]
+      && lib.isString example.config.system.build.toplevel.drvPath;
+    exampleBlocksSetup = lib.hasInfix "handle /api/setup {" exampleCaddy;
+    exampleKeeps8080Closed = !(lib.elem 8080 example.config.networking.firewall.allowedTCPPorts);
     privateUsersByDefault = serviceOf base ? PrivateUsers && (serviceOf base).PrivateUsers;
     noPrivateUsersOnPort443 =
       let

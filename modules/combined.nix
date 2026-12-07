@@ -230,6 +230,27 @@ in
                   to turn geolocation off entirely.
                 '';
               };
+              reverseProxy = mkOption {
+                default = { };
+                description = "Reverse proxy in front of the server.";
+                type = types.submodule {
+                  freeformType = json.type;
+                  options.trustedPeers = mkOption {
+                    type = types.listOf types.str;
+                    default = [
+                      "127.0.0.1/32"
+                      "::1/128"
+                    ];
+                    example = [ "10.0.0.2/32" ];
+                    description = ''
+                      Addresses (CIDRs) of the reverse proxy. Only connections from
+                      these addresses may set `X-Forwarded-For` and `X-Real-IP`.
+                      netbird-server itself trusts every source when the list is
+                      empty, so the default only trusts a proxy on the same host.
+                    '';
+                  };
+                };
+              };
               healthcheckAddress = mkOption {
                 type = types.str;
                 default = "127.0.0.1:9000";

@@ -67,8 +67,6 @@ in
             exposedAddress = serverUrl;
             auth.issuer = "${serverUrl}/oauth2";
             disableAnonymousMetrics = true;
-            # clients connect directly in the test; only localhost may set X-Forwarded-For
-            reverseProxy.trustedPeers = [ "127.0.0.1/32" ];
           };
           secretFiles = {
             "server.authSecret" = "/run/netbird-test/auth-secret";
