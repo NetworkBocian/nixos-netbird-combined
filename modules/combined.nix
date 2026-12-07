@@ -1,0 +1,559 @@
+# Parts adapted from tioan/nixos-netbird-server
+# (https://github.com/tioan/nixos-netbird-server), Copyright (c) 2026 tioan, MIT License.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  cfg = config.services.netbird.combined;
+  inherit (lib) mkOption types;
+
+  json = pkgs.formats.json { };
+
+  stateDir = "/var/lib/netbird-server";
+  runtimeDir = "/run/netbird-server";
+  # JSON is valid YAML; netbird-server parses the file with yaml.v3.
+  runtimeConfig = "${runtimeDir}/config.yaml";
+
+  srv = cfg.settings.server;
+
+  # Port of listenAddress (":8080" / "0.0.0.0:8080"). netbird-server binds the
+  # port on all addresses, so only the port matters.
+  listenPortMatch = builtins.match ".*:([0-9]+)$" srv.listenAddress;
+  listenPort = if listenPortMatch == null then null else lib.toInt (builtins.head listenPortMatch);
+  needsPrivPort = listenPort != null && listenPort < 1024;
+
+  # Secrets: configuration path ("server.authSecret") -> credential name
+  secretList = lib.imap0 (i: path: {
+    inherit path;
+    var = "s${toString i}";
+    name = "nb-" + lib.replaceStrings [ "." ] [ "-" ] path;
+    file = cfg.secretFiles.${path};
+    jqPath = builtins.toJSON (lib.splitString "." path);
+  }) (lib.attrNames cfg.secretFiles);
+
+  hasSecret = path: cfg.secretFiles ? ${path};
+
+  # secretFiles keys: dot-separated identifiers only. Other characters
+  # (', ", :, /) would break the quoting in the render script or LoadCredential=.
+  validSecretPath = p: builtins.match "[A-Za-z][A-Za-z0-9_]*([.][A-Za-z][A-Za-z0-9_]*)*" p != null;
+  badSecretPaths = lib.filter (p: !(validSecretPath p)) (lib.attrNames cfg.secretFiles);
+
+  # Known secret fields (netbird-server 0.82/0.83). netbird-server silently
+  # ignores unknown fields, so a typo would otherwise go unnoticed.
+  knownSecretPaths = [
+    "server.authSecret"
+    "server.store.encryptionKey"
+    "server.auth.sessionCookieEncryptionKey"
+    "server.auth.owner.password"
+    "server.relays.secret"
+  ]
+  ++ map (s: "server.${s}.dsn") storeSections;
+  unknownSecretPaths = lib.filter (p: validSecretPath p && !(lib.elem p knownSecretPaths)) (
+    lib.attrNames cfg.secretFiles
+  );
+
+  # The owner password is passed to Dex unchanged (StaticPasswords[].Hash) and
+  # must be a bcrypt hash; plaintext would only fail at login. The content is not
+  # known at evaluation time, so it is checked before every start.
+  ownerPasswordSecret = lib.findFirst (s: s.path == "server.auth.owner.password") null secretList;
+  storeKeySecret = lib.findFirst (s: s.path == "server.store.encryptionKey") null secretList;
+
+  settingsFile = json.generate "netbird-server-settings.json" cfg.settings;
+
+  # render <credentials-dir> <target>: settings + secrets -> final configuration.
+  # Trailing newlines of the secret files are stripped.
+  renderScript = pkgs.writeShellScript "netbird-server-render-config" ''
+    set -euo pipefail
+    umask 077
+    fail() {
+      echo "netbird-server: $*" >&2
+      exit 1
+    }
+    # Refuse empty secret files: without store.encryptionKey netbird-server
+    # silently generates a new key and previously encrypted data becomes
+    # unreadable (fail closed instead of fail open).
+    ${lib.concatMapStrings (s: ''
+      ${lib.getExe pkgs.gnugrep} -q '[^[:space:]]' "$1/${s.name}" \
+        || fail "secret file for ${s.path} is empty"
+    '') secretList}
+    ${lib.optionalString (storeKeySecret != null) ''
+      # Store key: base64 of exactly 32 bytes (AES-256, util/crypt/crypt.go)
+      key_bytes=$(${pkgs.coreutils}/bin/tr -d '\n' < "$1/${storeKeySecret.name}" \
+        | ${pkgs.coreutils}/bin/base64 -d 2>/dev/null | ${pkgs.coreutils}/bin/wc -c || true)
+      [ "$key_bytes" = 32 ] \
+        || fail "server.store.encryptionKey must be base64 of exactly 32 bytes (openssl rand -base64 32)"
+    ''}
+    ${lib.optionalString (ownerPasswordSecret != null) ''
+      if ! ${lib.getExe pkgs.gnugrep} -qE '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$' "$1/${ownerPasswordSecret.name}"; then
+        echo "netbird-server: server.auth.owner.password must be a bcrypt hash (e.g. htpasswd -nbBC 10 \"\" <password> | cut -d: -f2), not plaintext" >&2
+        exit 1
+      fi
+    ''}
+    ${lib.getExe pkgs.jq} \
+      ${lib.concatMapStringsSep " " (s: ''--rawfile ${s.var} "$1/${s.name}"'') secretList} \
+      '.${
+        lib.concatMapStrings (
+          s: " | setpath(${s.jqPath}; \$${s.var} | sub(\"\\n+$\"; \"\"))"
+        ) secretList
+      }' ${settingsFile} > "$2.tmp"
+    mv "$2.tmp" "$2"
+  '';
+
+  # Fields that must never be set in `settings` (they would end up in the store)
+  forbiddenInSettings = [
+    [ "authSecret" ]
+    [ "store" "encryptionKey" ]
+    [ "auth" "sessionCookieEncryptionKey" ]
+    [ "auth" "owner" "password" ]
+    [ "relays" "secret" ]
+  ];
+  # A DSN is only rejected if it contains a password (socket/peer auth is fine)
+  dsnHasPassword = d: lib.hasInfix "password=" d || builtins.match ".*://[^/@]*:[^/@]*@.*" d != null;
+  storeSections = [
+    "store"
+    "activityStore"
+    "accessLogStore"
+    "authStore"
+  ];
+  leakedSecrets =
+    lib.filter (p: lib.hasAttrByPath p srv) forbiddenInSettings
+    ++ lib.concatMap (s: lib.optional (dsnHasPassword (srv.${s}.dsn or "")) [ s "dsn" ]) storeSections;
+
+  # External STUN/TURN servers with a password: lists cannot be set through
+  # secretFiles, so the password would be in the Nix store (warning only).
+  stunsWithPassword = lib.filter (h: (h.password or "") != "") (srv.stuns or [ ]);
+
+  # Secrets in `environment` end up in the unit file in the Nix store.
+  # Names from the sources of 0.82 (NB_IDP_SESSION_COOKIE_ENCRYPTION_KEY,
+  # *_POSTGRES_DSN) and 0.83 (NB_AUTH_SECRET, NB_STORE_ENCRYPTION_KEY).
+  leakedEnv = lib.filter (
+    n:
+    builtins.match "NB_.*(SECRET|ENCRYPTION_KEY|PASSWORD|TOKEN).*" n != null
+    || (lib.hasSuffix "_DSN" n && dsnHasPassword cfg.environment.${n})
+  ) (lib.attrNames cfg.environment);
+
+  # netbird-server silently drops invalid entries, so check the CIDRs here
+  isCidr = s: builtins.match "[0-9a-fA-F.:]+/[0-9]+" s != null;
+  rp = srv.reverseProxy or { };
+  proxyEntries = (rp.trustedHTTPProxies or [ ]) ++ (rp.trustedPeers or [ ]);
+  badCidrs = lib.filter (s: !(isCidr s)) proxyEntries;
+
+  hasExternalRelay = (srv.relays.addresses or [ ]) != [ ];
+in
+{
+  options.services.netbird.combined = {
+    enable = lib.mkEnableOption ''
+      NetBird's combined server (`netbird-server`): management, signal, relay,
+      STUN and the embedded identity provider in a single process
+    '';
+
+    package = lib.mkPackageOption pkgs "netbird-combined" { };
+
+    domain = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "netbird.example.com";
+      description = ''
+        Public domain of the server, as reached through the TLS reverse proxy.
+        When set, provides defaults for `settings.server.exposedAddress`,
+        `settings.server.auth.issuer` and the dashboard redirect URIs.
+      '';
+    };
+
+    settings = mkOption {
+      description = ''
+        Configuration of `netbird-server`, written as its `config.yaml`
+        (see <https://docs.netbird.io/selfhosted/maintenance/configuration-files>
+        and `combined/config.yaml.example` in the NetBird sources).
+
+        Do not put secrets here, they would end up in the world-readable Nix
+        store. Use [](#opt-services.netbird.combined.secretFiles) instead.
+      '';
+      default = { };
+      type = types.submodule {
+        freeformType = json.type;
+        options.server = mkOption {
+          default = { };
+          description = "The `server` section of the configuration.";
+          type = types.submodule {
+            freeformType = json.type;
+            options = {
+              listenAddress = mkOption {
+                type = types.str;
+                default = ":8080";
+                description = ''
+                  Address of the main HTTP/gRPC (h2c) listener. Note that
+                  netbird-server binds the port on all addresses, the host part is
+                  ignored. It also opens a legacy gRPC listener on port 33073.
+                  A port below 1024 grants the service `CAP_NET_BIND_SERVICE`.
+                '';
+              };
+              exposedAddress = mkOption {
+                type = types.nullOr types.str;
+                default = if cfg.domain != null then "https://${cfg.domain}:443" else null;
+                defaultText = lib.literalExpression ''"https://''${domain}:443"'';
+                example = "https://netbird.example.com:443";
+                description = "Public address peers connect to (`protocol://host:port`).";
+              };
+              dataDir = mkOption {
+                type = types.str;
+                default = stateDir;
+                readOnly = true;
+                description = "Data directory (fixed, managed by systemd `StateDirectory`).";
+              };
+              stunPorts = mkOption {
+                type = types.listOf types.port;
+                default = [ 3478 ];
+                description = "UDP ports of the embedded STUN server.";
+              };
+              metricsPort = mkOption {
+                type = types.port;
+                default = 9090;
+                description = "Port of the Prometheus metrics endpoint (bound on all addresses).";
+              };
+              disableGeoliteUpdate = mkOption {
+                type = types.bool;
+                default = true;
+                description = ''
+                  Use the GeoLite databases already present in the data directory
+                  instead of checking online for a newer version at every start.
+                  With upstream's default (`false`) netbird-server exits when the
+                  download site is unreachable, so the service would not start
+                  without internet access. Missing databases are still downloaded
+                  (first start). To refresh them, delete the `GeoLite2-City_*.mmdb`
+                  and `geonames_*.db` files in the data directory and restart the
+                  service. Set the environment variable `NB_DISABLE_GEOLOCATION=true`
+                  to turn geolocation off entirely.
+                '';
+              };
+              healthcheckAddress = mkOption {
+                type = types.str;
+                default = "127.0.0.1:9000";
+                description = "Address of the health check endpoint.";
+              };
+              logLevel = mkOption {
+                type = types.enum [
+                  "panic"
+                  "fatal"
+                  "error"
+                  "warn"
+                  "info"
+                  "debug"
+                  "trace"
+                ];
+                default = "info";
+                description = "Log level for all components.";
+              };
+              logFile = mkOption {
+                type = types.str;
+                default = "console";
+                description = ''`"console"` logs to the journal; anything else is a file path.'';
+              };
+              auth = mkOption {
+                default = { };
+                description = "Embedded identity provider (Dex). It is always enabled.";
+                type = types.submodule {
+                  freeformType = json.type;
+                  options = {
+                    issuer = mkOption {
+                      type = types.nullOr types.str;
+                      default = if cfg.domain != null then "https://${cfg.domain}/oauth2" else null;
+                      defaultText = lib.literalExpression ''"https://''${domain}/oauth2"'';
+                      description = "OIDC issuer URL of the embedded IdP.";
+                    };
+                    signKeyRefreshEnabled = mkOption {
+                      type = types.bool;
+                      default = true;
+                      description = "Refresh the IdP signing keys periodically.";
+                    };
+                    dashboardRedirectURIs = mkOption {
+                      type = types.listOf types.str;
+                      default = lib.optionals (cfg.domain != null) [
+                        "https://${cfg.domain}/nb-auth"
+                        "https://${cfg.domain}/nb-silent-auth"
+                      ];
+                      defaultText = lib.literalExpression ''[ "https://''${domain}/nb-auth" "https://''${domain}/nb-silent-auth" ]'';
+                      description = "OAuth2 redirect URIs of the dashboard.";
+                    };
+                    cliRedirectURIs = mkOption {
+                      type = types.listOf types.str;
+                      default = [ "http://localhost:53000/" ];
+                      description = "OAuth2 redirect URIs of the CLI (`netbird up`).";
+                    };
+                  };
+                };
+              };
+              store = mkOption {
+                default = { };
+                description = "Main store.";
+                type = types.submodule {
+                  freeformType = json.type;
+                  options.engine = mkOption {
+                    type = types.enum [
+                      "sqlite"
+                      "postgres"
+                    ];
+                    default = "sqlite";
+                    description = "Store engine.";
+                  };
+                };
+              };
+            };
+          };
+        };
+      };
+      example = lib.literalExpression ''
+        {
+          server = {
+            reverseProxy = {
+              trustedHTTPProxies = [ "10.0.0.2/32" ];
+              trustedPeers = [ "10.0.0.2/32" ];
+            };
+            disableAnonymousMetrics = true;
+          };
+        }
+      '';
+    };
+
+    secretFiles = mkOption {
+      type = types.attrsOf types.externalPath;
+      default = { };
+      example = {
+        "server.authSecret" = "/run/secrets/netbird/auth-secret";
+        "server.store.encryptionKey" = "/run/secrets/netbird/store-encryption-key";
+        "server.auth.sessionCookieEncryptionKey" = "/run/secrets/netbird/cookie-key";
+      };
+      description = ''
+        Configuration values read from files, keyed by their dot-separated
+        path in the configuration. The files are passed to the service with
+        `LoadCredential=` (so they may stay readable by root only) and merged
+        into the configuration in the runtime directory before every start.
+        Trailing newlines are stripped.
+
+        `server.authSecret` (relay credential signing, any string) and
+        `server.store.encryptionKey` (base64 of exactly 32 bytes, e.g.
+        `openssl rand -base64 32`) are required. Without a persistent store key
+        netbird-server generates a new one at every start, which makes
+        previously encrypted data unreadable.
+
+        `server.auth.owner.password` (initial owner, optional) must contain a
+        bcrypt hash, not the password itself; the service refuses to start
+        otherwise.
+
+        The service also refuses to start if a secret file is empty or the
+        store key does not decode to 32 bytes, instead of letting
+        netbird-server silently generate a new store key.
+      '';
+    };
+
+    environmentFile = mkOption {
+      type = types.nullOr types.externalPath;
+      default = null;
+      example = "/run/secrets/netbird-server.env";
+      description = ''
+        Environment file for the service, e.g. for
+        `NB_IDP_SESSION_COOKIE_ENCRYPTION_KEY`. Since NetBird 0.83 also
+        `NB_AUTH_SECRET` and `NB_STORE_ENCRYPTION_KEY` are read from the
+        environment.
+      '';
+    };
+
+    environment = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        NB_DISABLE_GEOLOCATION = "true";
+      };
+      description = "Extra (non-secret) environment variables for the service.";
+    };
+
+    openFirewall = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Open the main listen port (TCP, for the reverse proxy) and the STUN
+        ports (UDP). The legacy port 33073 and the metrics port stay closed.
+      '';
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = srv.exposedAddress != null;
+        message = "services.netbird.combined: set `domain` or `settings.server.exposedAddress`.";
+      }
+      {
+        assertion = srv.auth.issuer != null;
+        message = "services.netbird.combined: set `domain` or `settings.server.auth.issuer`.";
+      }
+      {
+        assertion = listenPort != null;
+        message = "services.netbird.combined: `settings.server.listenAddress` must end in `:<port>`.";
+      }
+      {
+        assertion =
+          hasExternalRelay
+          || hasSecret "server.authSecret"
+          || (lib.versionAtLeast cfg.package.version "0.83" && cfg.environmentFile != null);
+        message = ''
+          services.netbird.combined: the embedded relay needs `secretFiles."server.authSecret"`
+          (NB_AUTH_SECRET in environmentFile only works with NetBird >= 0.83, package is ${cfg.package.version}).
+        '';
+      }
+      {
+        assertion =
+          hasSecret "server.store.encryptionKey"
+          || (lib.versionAtLeast cfg.package.version "0.83" && cfg.environmentFile != null);
+        message = ''
+          services.netbird.combined: set `secretFiles."server.store.encryptionKey"`
+          (base64 of 32 bytes). Without it a new key is generated at every start and
+          encrypted data becomes unreadable.
+        '';
+      }
+      {
+        assertion = leakedSecrets == [ ];
+        message = ''
+          services.netbird.combined: secrets in `settings` would end up in the Nix store:
+          ${lib.concatMapStringsSep ", " (p: "server." + lib.concatStringsSep "." p) leakedSecrets}.
+          Use `secretFiles` instead.
+        '';
+      }
+      {
+        assertion = leakedEnv == [ ];
+        message = ''
+          services.netbird.combined: secrets in `environment` would end up in the Nix store:
+          ${lib.concatStringsSep ", " leakedEnv}. Use `environmentFile` instead.
+        '';
+      }
+      {
+        assertion = badSecretPaths == [ ];
+        message = ''
+          services.netbird.combined: `secretFiles` keys must be dot-separated identifiers
+          (e.g. "server.authSecret"): ${lib.concatStringsSep ", " badSecretPaths}
+        '';
+      }
+      {
+        assertion = badCidrs == [ ];
+        message = ''
+          services.netbird.combined: reverseProxy.trustedHTTPProxies/trustedPeers must be CIDRs
+          (netbird-server silently drops invalid entries): ${lib.concatStringsSep ", " badCidrs}
+        '';
+      }
+      {
+        assertion =
+          !(config.services.netbird.server.management.enable || config.services.netbird.server.signal.enable);
+        message = "services.netbird.combined replaces services.netbird.server.{management,signal}; do not enable both.";
+      }
+    ];
+
+    warnings =
+      lib.optional ((rp.trustedPeers or [ ]) == [ ]) ''
+        services.netbird.combined: settings.server.reverseProxy.trustedPeers is empty, so netbird-server
+        trusts X-Forwarded-For from every client (0.0.0.0/0). Set it to the address of your reverse proxy.
+      ''
+      ++ lib.optional (lib.elem srv.logLevel [
+        "debug"
+        "trace"
+      ]) "services.netbird.combined: log level ${srv.logLevel} logs the first characters of NB_* secrets."
+      ++ lib.optional (unknownSecretPaths != [ ]) ''
+        services.netbird.combined: `secretFiles` contains keys that are not known secret fields of
+        netbird-server: ${lib.concatStringsSep ", " unknownSecretPaths}. netbird-server ignores unknown
+        fields silently; check for typos.
+      ''
+      ++ lib.optional (stunsWithPassword != [ ]) ''
+        services.netbird.combined: settings.server.stuns contains passwords; they end up in the
+        world-readable Nix store.
+      '';
+
+    systemd.services.netbird-server = {
+      description = "NetBird combined server (management, signal, relay, STUN, IdP)";
+      documentation = [ "https://docs.netbird.io/selfhosted/maintenance/configuration-files" ];
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      inherit (cfg) environment;
+
+      unitConfig = {
+        StartLimitIntervalSec = 60;
+        StartLimitBurst = 5;
+      };
+
+      serviceConfig = {
+        # Render the configuration with the secrets; %d = $CREDENTIALS_DIRECTORY
+        ExecStartPre = "${renderScript} %d ${runtimeConfig}";
+        ExecStart = "${lib.getExe' cfg.package "netbird-server"} --config ${runtimeConfig}";
+        LoadCredential = map (s: "${s.name}:${s.file}") secretList;
+        EnvironmentFile = lib.mkIf (cfg.environmentFile != null) [ cfg.environmentFile ];
+
+        Restart = "on-failure";
+        RestartSec = "5s";
+
+        DynamicUser = true;
+        StateDirectory = "netbird-server";
+        StateDirectoryMode = "0700";
+        RuntimeDirectory = "netbird-server";
+        RuntimeDirectoryMode = "0700";
+        WorkingDirectory = stateDir;
+        UMask = "0077";
+
+        # Hardening (DynamicUser implies ProtectSystem=strict, ProtectHome=read-only,
+        # NoNewPrivileges, RestrictSUIDSGID and RemoveIPC, among others)
+        CapabilityBoundingSet = if needsPrivPort then [ "CAP_NET_BIND_SERVICE" ] else [ "" ];
+        AmbientCapabilities = lib.optionals needsPrivPort [ "CAP_NET_BIND_SERVICE" ];
+        DevicePolicy = "closed";
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateMounts = true;
+        PrivateTmp = true; # the GeoLite download uses os.TempDir()
+        ProcSubset = "pid";
+        ProtectClock = true;
+        ProtectControlGroups = true;
+        ProtectHome = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectProc = "invisible";
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_NETLINK"
+          "AF_UNIX" # PostgreSQL via socket
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        # Own user namespace; not combinable with CAP_NET_BIND_SERVICE (port < 1024),
+        # the capability would only apply inside the namespace.
+        PrivateUsers = !needsPrivPort;
+        SystemCallArchitectures = "native";
+        # No "~@resources": Go raises RLIMIT_NOFILE with setrlimit at startup.
+        # Denied calls return EPERM instead of killing the process.
+        SystemCallFilter = [
+          "@system-service"
+          "~@privileged"
+        ];
+        SystemCallErrorNumber = "EPERM";
+      };
+    };
+
+    networking.firewall = lib.mkIf cfg.openFirewall {
+      allowedTCPPorts = lib.optional (listenPort != null) listenPort;
+      allowedUDPPorts = srv.stunPorts;
+    };
+  };
+
+  meta = {
+    doc = ./combined.md;
+    # TODO before submitting: add at least one maintainer (lib.maintainers.<handle>)
+    maintainers = [ ];
+  };
+}
