@@ -36,30 +36,15 @@ empty host to two connected devices.
 
 ```mermaid
 flowchart TB
-    clients["NetBird clients<br/>and browsers"]
+    clients["<b>NetBird clients and browsers</b>"]
+    proxy["<b>Reverse proxy</b> (Caddy part of this module)<br/>/api, /oauth2, /relay, gRPC → netbird-server<br/>/api/setup → 403<br/>everything else → dashboard files"]
+    server["<b>netbird-server</b><br/>management · signal · relay · STUN · identity provider (Dex)"]
+    ext["optional: Keycloak or another OIDC provider"]
 
-    subgraph proxy["Reverse proxy · TCP 443 (HTTPS)<br/>Caddy part of this module"]
-        direction LR
-        setup["/api/setup<br/>→ 403"]
-        routes["/api, /oauth2,<br/>/relay, gRPC"]
-        dash["everything else<br/>→ dashboard files"]
-    end
-
-    subgraph server["netbird-server · TCP 8080 (HTTP, gRPC over h2c)"]
-        direction LR
-        mgmt["management"]
-        signal["signal"]
-        relay["relay<br/>(WebSocket)"]
-        idp["identity provider<br/>(Dex)"]
-        stun["STUN<br/>UDP 3478"]
-    end
-
-    ext["optional: Keycloak or<br/>another OIDC provider"]
-
-    clients -->|HTTPS| proxy
-    routes -->|"HTTP / h2c"| server
-    clients -.->|"UDP 3478, directly"| stun
-    idp -.-> ext
+    clients -->|"HTTPS, TCP 443"| proxy
+    proxy -->|"HTTP and gRPC (h2c), TCP 8080"| server
+    clients -.->|"STUN, UDP 3478, directly"| server
+    server -.-> ext
 ```
 
 Clients reach the server through the reverse proxy (HTTPS) and send STUN
