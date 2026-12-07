@@ -20,6 +20,18 @@ contributed to nixpkgs.
   identity provider outage and reboot were tested.
 - Not yet submitted to nixpkgs. Plans and ideas: [ROADMAP.md](ROADMAP.md).
 
+## Documentation
+
+| Document | Content |
+|---|---|
+| [Getting started](docs/getting-started.md) | from an empty host to two connected peers, with a check after each step |
+| [Example](examples/caddy.nix) | server, dashboard and Caddy on one host (tested) |
+| [Manual chapter](modules/combined.md) | options, secrets, GeoLite, backups, security and privacy |
+| [Operations](docs/operations.md) | backups, restore, updates, rotating secrets, external identity provider, emergency login |
+| [Troubleshooting](docs/troubleshooting.md) | error messages and their causes |
+| [Roadmap](ROADMAP.md) | what is planned |
+| [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | how to help, how to report vulnerabilities |
+
 ## Requirements
 
 - NixOS with the `netbird-combined` package; tested with NixOS 26.11 and
@@ -191,9 +203,7 @@ emptied store key stops the service instead of being replaced.
 
 ## Contributing
 
-Issues and pull requests are welcome, see [ROADMAP.md](ROADMAP.md) for what is
-planned. Please run the tests before opening a pull request. Security problems:
-[SECURITY.md](SECURITY.md).
+Issues and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
