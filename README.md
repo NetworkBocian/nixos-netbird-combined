@@ -9,11 +9,39 @@ nixpkgs packages the combined server but has no module for it; the existing
 signal, Coturn). The goal of this repository is a module that can be
 contributed to nixpkgs.
 
+## How it fits together
+
+```text
+                         TCP 443 (HTTPS)                    TCP 8080 (HTTP, gRPC over h2c)
+ NetBird clients ─────────────────────────▶ reverse proxy ─────────────────────────────▶ netbird-server
+ and browsers                               (Caddy part of                              ├ management (API, gRPC)
+      │                                      this module)                               ├ signal (gRPC)
+      │                                     ├ /api, /oauth2, /relay, gRPC → server      ├ relay (WebSocket)
+      │                                     ├ /api/setup → 403                          ├ STUN
+      │                                     └ everything else → dashboard files         └ identity provider (Dex)
+      │                                                                                     └ optional: Keycloak or
+      │                    UDP 3478 (STUN, directly)                                          another OIDC provider
+      └───────────────────────────────────────────────────────────────────────────────────▶
+ Peers then talk to each other directly over WireGuard (UDP), or through the relay if that fails.
+```
+
+| Term | Meaning here |
+|---|---|
+| combined server | NetBird's single binary `netbird-server`, which replaces the separate management, signal and relay services |
+| h2c | HTTP/2 without TLS between the proxy and the server; gRPC needs HTTP/2 |
+| Dex | the identity provider built into the combined server; it handles all logins, other providers are added behind it |
+| setup key | a key that enrolls a machine without a user login |
+| store key | `server.store.encryptionKey`, encrypts personal data in the database; lose it and that data is unreadable |
+| PAT | personal access token for the NetBird API |
+
 ## Status
 
-- Tested on NixOS 26.11 (NetBird 0.82.0) and nixpkgs master `2f1f930b`
-  (NetBird 0.83.2): evaluation checks, render script test and a
-  VM test with one server and two clients (10 subtests).
+- Tested on NixOS 26.11 (NetBird 0.82.0): 51 evaluation checks, the render
+  script, the generated Caddy configurations and three VM tests (server with
+  two clients, 11 subtests; Caddy on a proxy host with a client, 9; local
+  PostgreSQL, 5). The module without the new options (reverse proxy,
+  PostgreSQL, `setupPat`) was also tested against nixpkgs master `2f1f930b`
+  (NetBird 0.83.2).
 - Running in a homelab since 2026-12-05 in an unprivileged Incus (LXC)
   container behind Caddy, with Keycloak as an additional identity provider
   behind the embedded Dex. Restore from backup, start without internet,
@@ -39,7 +67,9 @@ contributed to nixpkgs.
 - A reverse proxy that terminates TLS on port 443 and forwards to port 8080
   (gRPC over h2c, WebSocket for the relay). The module can set up Caddy for
   you (`caddy.enable`), on the same host or on a separate proxy host.
-- The secret files on the host, for example from sops-nix or agenix.
+- The secret files on the host, for example from
+  [sops-nix](https://github.com/Mic92/sops-nix) or
+  [agenix](https://github.com/ryantm/agenix).
 
 ## Usage
 
@@ -119,7 +149,7 @@ as a chapter of the NixOS manual.
 | `proxyAddresses` | reverse proxy on another host: open 8080/tcp for these addresses only and trust their `X-Forwarded-For` |
 | `caddy.enable` | Caddy virtual host with all routes, the dashboard, security headers and `/api/setup` blocked; `caddy.backend` for a separate proxy host |
 | `database.createLocally` | local PostgreSQL for the stores, peer authentication without a password |
-| `setupPat` | the owner setup returns an API token, e.g. for Terraform or OpenTofu |
+| `setupPat` | the owner setup returns an API token, e.g. for the NetBird Terraform provider |
 
 All options are under `services.netbird.combined`.
 
@@ -150,8 +180,10 @@ All options are under `services.netbird.combined`.
 
 ## Security
 
-The module was reviewed with STRIDE (threats at the boundary Nix evaluation →
-render script → service) and a short LINDDUN pass (personal data). The findings
+The module was reviewed with
+[STRIDE](https://learn.microsoft.com/azure/security/develop/threat-modeling-tool-threats)
+(threats at the boundary Nix evaluation → render script → service) and a short
+[LINDDUN](https://linddun.org/) pass (personal data). The findings
 were fixed in the module and are covered by tests:
 
 - secrets cannot end up in the world-readable Nix store (through `settings`,
@@ -163,12 +195,14 @@ were fixed in the module and are covered by tests:
 - the systemd unit runs without root, capabilities or a shared user namespace,
   and a VM test keeps its `systemd-analyze security` level at or below 2.0.
 
-What the module cannot enforce (reverse proxy settings, firewall, the `Default`
-access policy, backups of the store key, multi-factor authentication) is listed
-in the section *Security and privacy considerations* of
+With the Caddy part and `proxyAddresses`, the module also blocks the owner
+setup, sends security headers and limits port 8080 to the proxy. What stays
+with the administrator (the `Default` access policy, backups of the store key,
+multi-factor authentication, settings of a proxy other than Caddy) is listed in
+the section *Security and privacy considerations* of
 [`modules/combined.md`](modules/combined.md). One known deviation: the embedded
-Dex requires a bcrypt hash for the local owner password, while BSI TR-02102-1
-recommends Argon2id; prefer an external identity provider with MFA for daily
+Dex requires a bcrypt hash for the local owner password, while
+[BSI TR-02102-1](https://www.bsi.bund.de/dok/TR-02102-en) recommends Argon2id; prefer an external identity provider with MFA for daily
 use.
 
 This is a technical review, not a certification. The module can support
@@ -214,6 +248,19 @@ nixpkgs.
 | [NetBird docs: GeoLite in restricted networks](https://docs.netbird.io/selfhosted/maintenance/geo-support) | server without internet access fails to start | offline default |
 | [netbirdio/netbird#5335](https://github.com/netbirdio/netbird/issues/5335) | external identity provider in the combined server | documented: add it behind the embedded Dex |
 | this repository | empty store key silently replaced; invalid CIDRs silently dropped | refused at start / at evaluation |
+
+## Further reading
+
+| Topic | Link |
+|---|---|
+| NetBird self-hosting and the configuration file | <https://docs.netbird.io/selfhosted/maintenance/configuration-files> |
+| NetBird source code (`combined/` is the combined server) | <https://github.com/netbirdio/netbird> |
+| NetBird Terraform provider (manage groups and policies as code) | <https://github.com/netbirdio/terraform-provider-netbird> |
+| Dex, the embedded identity provider | <https://dexidp.io/> |
+| Caddyfile reference | <https://caddyserver.com/docs/caddyfile> |
+| systemd sandboxing and `LoadCredential=` | <https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html> |
+| NixOS VM tests | <https://nixos.org/manual/nixos/stable/#sec-nixos-tests> |
+| nixpkgs automation/AI policy | <https://github.com/NixOS/nixpkgs/blob/master/CONTRIBUTING.md#automationai-policy> |
 
 ## Contributing
 

@@ -30,7 +30,7 @@ after the first submission, to keep that review small.
       the reverse proxy, with iptables or nftables
 - [x] **Local PostgreSQL** (`database.createLocally`): databases and role,
       socket authentication without a password
-- [x] **API token at setup** (`setupPat`), for Terraform or OpenTofu
+- [x] **API token at setup** (`setupPat`), for example for the NetBird Terraform provider
 - [x] **Monitoring**: metrics port and a Prometheus example in the manual
 
 Planned:

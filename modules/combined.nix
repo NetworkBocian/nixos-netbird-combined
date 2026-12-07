@@ -540,7 +540,7 @@ in
       description = ''
         Let the owner setup (`POST /api/setup` with `"create_pat": true`)
         return a personal access token, for example to manage policies with
-        Terraform or OpenTofu afterwards (`NB_SETUP_PAT_ENABLED`). The setup
+        the NetBird Terraform provider afterwards (`NB_SETUP_PAT_ENABLED`). The setup
         only works once, until an owner exists. A token can also be created in
         the dashboard later, so this is only needed for setups without it.
       '';

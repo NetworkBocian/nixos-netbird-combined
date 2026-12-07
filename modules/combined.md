@@ -98,8 +98,9 @@ afterwards.
 With [](#opt-services.netbird.combined.setupPat), the setup also returns a
 personal access token when the request contains `"create_pat": true` (and
 optionally `"pat_expire_in": <days>`). It is meant for automation without the
-dashboard, for example managing groups and policies with the NetBird Terraform
-or OpenTofu provider right after the installation. The token has the owner's
+dashboard, for example managing groups and policies with the
+[NetBird Terraform provider](https://github.com/netbirdio/terraform-provider-netbird)
+right after the installation. The token has the owner's
 rights: store it like a password and let it expire.
 
 Further identity providers (for example Keycloak or any generic OIDC provider) are added
@@ -118,7 +119,9 @@ also come from [](#opt-services.netbird.combined.environmentFile)
 (`NB_AUTH_SECRET`, `NB_STORE_ENCRYPTION_KEY`).
 
 The secrets can be created with `openssl rand -base64 32` (one value per file)
-and deployed with a secret manager such as sops-nix or agenix. Keep
+and deployed with a secret manager such as
+[sops-nix](https://github.com/Mic92/sops-nix) or
+[agenix](https://github.com/ryantm/agenix). Keep
 `server.store.encryptionKey` together with your backups: if it is lost, the
 encrypted fields of the database (for example user e-mail addresses and names)
 become unreadable.

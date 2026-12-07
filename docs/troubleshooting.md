@@ -22,6 +22,9 @@ otherwise.
 | `trustedPeers is empty` | netbird-server would trust `X-Forwarded-For` from every client; set the reverse proxy address or keep the default |
 | `secretFiles contains keys that are not known secret fields` | probably a typo; netbird-server ignores unknown fields |
 | `log level debug … logs the first characters of NB_* secrets` | do not use debug logging in production |
+| `proxyAddresses must be CIDRs` | write `10.0.0.2/32` instead of `10.0.0.2` |
+| `without the server on this host, set caddy.backend` | the Caddy part runs on a proxy host: set `caddy.backend = "<server>:8080"` |
+| `database.createLocally needs … engine = "postgres"` | `settings.server.store.engine` is set to `sqlite` somewhere; remove it, `createLocally` sets PostgreSQL |
 
 ## Clients
 
@@ -38,10 +41,20 @@ otherwise.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| the dashboard returns 404 for `/`, but `/index.html` works | `try_files` does not resolve the directory index | `try_files {path} {path}.html {path}index.html {path}/index.html =404` (as in the example) |
+| the dashboard returns 404 for `/`, but `/index.html` works | `try_files` does not resolve the directory index | `try_files {path} {path}.html {path}index.html {path}/index.html =404` (the Caddy part of the module does this) |
+| Caddy log: `obtaining certificate … failed` | ACME cannot reach the host (no public DNS name or ports 80/443 closed) | use your own certificate or `tls internal`, see [getting started](getting-started.md#3-configure-server-dashboard-and-reverse-proxy) |
+| proxy on another host: 502 Bad Gateway | the proxy cannot reach port 8080 on the server | on the server, `proxyAddresses` must contain the proxy's address; check with `nc -z <server> 8080` on the proxy |
 | gRPC streams are cut at a fixed interval (for example every minute) | read or idle timeout of the proxy; reported for Traefik 3 (60 s by default) | disable the timeout for the NetBird routes |
 | the dashboard setup page fails with 403 | `/api/setup` is blocked at the proxy (intended) | create the owner on the server, see [getting started](getting-started.md#4-create-the-owner) |
-| all peers show the same source address in the dashboard | the proxy does not see the client addresses (for example behind a port forward that hides them) | pass the client address to the proxy (NAT forwarding or the PROXY protocol) |
+| all peers show the proxy's address in the dashboard | the server does not trust the proxy's `X-Forwarded-For` | set `proxyAddresses` (or `settings.server.reverseProxy.trustedPeers`) to the proxy's address |
+| all peers show the same other address | the proxy itself does not see the client addresses (for example behind a port forward that hides them) | pass the client address to the proxy (NAT forwarding or the PROXY protocol) |
+
+## PostgreSQL (`database.createLocally`)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| netbird-server waits or fails after `postgresql-setup.service` failed | PostgreSQL did not start | `journalctl -u postgresql -u postgresql-setup -b` |
+| users and peers are gone after switching to PostgreSQL | data is not migrated from SQLite | switch only on a new installation, or migrate the data yourself |
 
 ## Health check
 

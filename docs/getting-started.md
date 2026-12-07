@@ -54,7 +54,16 @@ decode to 32 bytes.
 ## 3. Configure server, dashboard and reverse proxy
 
 Copy [`examples/caddy.nix`](../examples/caddy.nix) into your configuration,
-set your domain and the secret paths, and rebuild:
+set your domain and the secret paths, and rebuild. `caddy.enable = true` sets
+up Caddy with all routes, the dashboard, security headers and the blocked
+owner setup; Caddy gets its certificate through ACME. Without a public DNS name,
+add your own certificate (`tls <cert> <key>` in
+`services.caddy.virtualHosts.<domain>.extraConfig`) or Caddy's internal CA
+(`tls internal`).
+
+If Caddy runs on another host, use
+[`examples/proxy-host.nix`](../examples/proxy-host.nix) there and set
+`proxyAddresses` on the server (see the comments in that file).
 
 ```shell
 nixos-rebuild switch
@@ -69,6 +78,10 @@ Check from any machine that the server answers through the proxy:
 ```shell
 curl -s https://netbird.example.com/oauth2/.well-known/openid-configuration | jq -r .issuer
 # expected: https://netbird.example.com/oauth2
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://netbird.example.com/api/setup
+# expected: 403 (the owner setup is only possible on the server itself)
+curl -sI https://netbird.example.com/ | grep -iE '^(strict-transport|x-frame|x-content-type)'
+# expected: three header lines
 ```
 
 ## 4. Create the owner

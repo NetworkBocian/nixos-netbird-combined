@@ -57,7 +57,12 @@ for c in "${checks[@]}"; do
   case "$c" in
     vm*)
       n=$(grep -cE 'subtest: .*, in [0-9.]+ seconds\)' "$log")
-      extra=", $n subtests passed"
+      if [ "$n" -eq 0 ] && [ "$rc" -eq 0 ]; then
+        # nothing ran: the same derivation was already built successfully
+        extra=", cached"
+      else
+        extra=", $n subtests passed"
+      fi
       ;;
   esac
 

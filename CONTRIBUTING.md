@@ -22,8 +22,9 @@ Thank you for helping. Issues and pull requests are welcome; see
   use `example.com` and documentation addresses.
 - Secrets never go into the Nix store: new secret fields go through
   `secretFiles` and are rejected in `settings`.
-- Please say in the pull request if you used AI tools, as nixpkgs asks for the
-  same.
+- Please say in the pull request if you used AI tools, as the
+  [nixpkgs automation/AI policy](https://github.com/NixOS/nixpkgs/blob/master/CONTRIBUTING.md#automationai-policy)
+  asks for the same.
 
 ## Security problems
 
