@@ -102,6 +102,11 @@ in
         server.fail("test -e /var/lib/netbird-server/store.db")
         server.fail("test -e /var/lib/netbird-server/idp.db")
 
+    with subtest("admin command with the static user"):
+        print(server.succeed("netbird-server-admin token create --name vm-test"))
+        print(server.succeed("netbird-server-admin token list"))
+        server.fail("ls -d /run/netbird-server-admin-*")
+
     with subtest("data survives a restart"):
         server.systemctl("restart netbird-server.service")
         server.wait_for_unit("netbird-server.service")

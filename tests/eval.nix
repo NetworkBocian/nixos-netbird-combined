@@ -307,6 +307,23 @@ let
     );
     dynamicUserWithoutDatabase = (serviceOf base).DynamicUser;
 
+    defaultRouteWarns = hasWarning "trusts X-Forwarded-For from every client" (
+      lib.recursiveUpdate base { settings.server.reverseProxy.trustedPeers = [ "0.0.0.0/0" ]; }
+    );
+    defaultRouteInProxyAddressesWarns = hasWarning "trusts X-Forwarded-For from every client" (
+      base // { proxyAddresses = [ "::/0" ]; }
+    );
+    noDefaultRouteWarningByDefault = !(hasWarning "trusts X-Forwarded-For from every client" base);
+
+    # admin command
+    adminCommandByDefault =
+      lib.any (p: (p.name or "") == "netbird-server-admin")
+        (evalWith base).config.environment.systemPackages;
+    adminCommandCanBeDisabled =
+      !(lib.any (p: (p.name or "") == "netbird-server-admin")
+        (evalWith (base // { adminCommand = false; })).config.environment.systemPackages
+      );
+
     # Caddy part
     caddyRoutes =
       let

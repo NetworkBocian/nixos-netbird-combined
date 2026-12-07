@@ -136,6 +136,23 @@ When the external identity provider is down and the local login is hidden:
 Peers that are already connected stay connected while the identity provider is
 down; only new logins need it.
 
+## Admin command
+
+`netbird-server-admin` runs `netbird-server admin …` as root with the
+service's user, configuration and secrets (option `adminCommand`, on by
+default). It works while the service is running.
+
+| Task | Command |
+|---|---|
+| reset a forgotten password of a local user (for example the owner) | `netbird-server-admin user change-password --email <e-mail> --password-file -`, then type the password and press Ctrl+D |
+| multi-factor authentication for local users | `netbird-server-admin mfa status`, `… mfa enable`, `… mfa disable` |
+| reset the MFA enrollment of a user who lost the device | `netbird-server-admin user reset-mfa --email <e-mail>` |
+| tokens for NetBird's own reverse proxy | `netbird-server-admin token create --name <name>`, `… token list`, `… token revoke <id>` |
+| all commands | `netbird-server-admin --help` |
+
+Pass passwords with `--password-file -` (standard input) rather than
+`--password`, so they do not end up in the shell history or the process list.
+
 ## Diagnostics
 
 ```shell

@@ -107,6 +107,18 @@ Further identity providers (for example Keycloak or any generic OIDC provider) a
 in the dashboard under *Settings → Identity Providers*; they sit behind the
 embedded Dex, which cannot be replaced.
 
+### Administration {#module-services-netbird-combined-admin}
+
+With [](#opt-services.netbird.combined.adminCommand) (on by default), root can
+run `netbird-server-admin`, which runs `netbird-server admin …` in a transient
+systemd unit with the service's user, configuration and secrets, for example:
+
+```shell
+netbird-server-admin user change-password --email admin@example.com --password-file -
+netbird-server-admin mfa status
+netbird-server-admin token list
+```
+
 ## Secrets {#module-services-netbird-combined-secrets}
 
 Do not put secrets into [](#opt-services.netbird.combined.settings): it is
@@ -251,6 +263,10 @@ What is left to the administrator:
   Dex. Prefer an external identity provider with multi-factor authentication
   for daily use and keep the local owner as an emergency account
   (`settings.server.auth.localAuthDisabled = true` hides the local login).
+- Logs: netbird-server logs to the journal, `netbird-server-admin` records
+  who ran which subcommand (`journalctl -t netbird-server-admin`), and the
+  Caddy part writes an access log with client addresses to
+  `/var/log/caddy/access-<domain>.log`. Plan their retention.
 - TLS is expected to be terminated by the reverse proxy. Serving TLS directly
   from netbird-server (`settings.server.tls`) is not covered by the module or
   its test.

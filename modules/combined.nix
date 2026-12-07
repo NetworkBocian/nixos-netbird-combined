@@ -98,7 +98,8 @@ let
       '.${
         lib.concatMapStrings (s: " | setpath(${s.jqPath}; \$${s.var} | sub(\"\\n+$\"; \"\"))") secretList
       }' ${settingsFile} > "$2.tmp"
-    mv "$2.tmp" "$2"
+    # absolute path: netbird-server-admin runs this without the PATH of a NixOS service
+    ${pkgs.coreutils}/bin/mv "$2.tmp" "$2"
   '';
 
   # Fields that must never be set in `settings` (they would end up in the store)
@@ -158,6 +159,8 @@ let
   rp = srv.reverseProxy or { };
   proxyEntries = (rp.trustedHTTPProxies or [ ]) ++ (rp.trustedPeers or [ ]);
   badCidrs = lib.filter (s: !(isCidr s)) proxyEntries;
+  # a /0 entry trusts X-Forwarded-For from everyone (address spoofing)
+  defaultRoutes = lib.filter (s: lib.hasSuffix "/0" s) (proxyEntries ++ cfg.proxyAddresses);
 
   hasExternalRelay = (srv.relays.addresses or [ ]) != [ ];
 
@@ -195,6 +198,130 @@ let
   # Unix socket and peer authentication, no password. sslmode=disable because
   # the embedded IdP (Dex) defaults to verify-full otherwise.
   dbDsn = name: "host=/run/postgresql user=${dbUser} dbname=${name} sslmode=disable";
+
+  # netbird-server-admin: `netbird-server admin …` in a transient unit with the
+  # service's user, state directory, credentials and environment. Idea and
+  # approach from tioan/nixos-netbird-server; a transient unit instead of
+  # runuser, because the default DynamicUser has no fixed UID. The rendered
+  # configuration lives in the unit's own runtime directory and is removed
+  # when the command ends.
+  # systemd sandboxing of netbird-server and netbird-server-admin
+  # (DynamicUser implies ProtectSystem=strict, NoNewPrivileges, RestrictSUIDSGID
+  # and RemoveIPC, among others; they are set explicitly for the static user)
+  hardening = {
+    DevicePolicy = "closed";
+    LockPersonality = true;
+    MemoryDenyWriteExecute = true;
+    NoNewPrivileges = true;
+    PrivateDevices = true;
+    PrivateMounts = true;
+    PrivateTmp = true; # the GeoLite download uses os.TempDir()
+    ProcSubset = "pid";
+    ProtectClock = true;
+    ProtectControlGroups = true;
+    ProtectHome = true;
+    ProtectHostname = true;
+    ProtectKernelLogs = true;
+    ProtectKernelModules = true;
+    ProtectKernelTunables = true;
+    ProtectProc = "invisible";
+    ProtectSystem = "strict";
+    RestrictAddressFamilies = [
+      "AF_INET"
+      "AF_INET6"
+      "AF_NETLINK"
+      "AF_UNIX" # PostgreSQL via socket
+    ];
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    SystemCallArchitectures = "native";
+    # No "~@resources": Go raises RLIMIT_NOFILE with setrlimit at startup.
+    # Denied calls return EPERM instead of killing the process.
+    SystemCallFilter = [
+      "@system-service"
+      "~@privileged"
+    ];
+    SystemCallErrorNumber = "EPERM";
+  };
+
+  # attribute set -> systemd-run --property arguments (one per list element)
+  toProperties = lib.mapAttrsToList (
+    n: v:
+    if lib.isList v then
+      map (x: "--property=${n}=${x}") v
+    else if lib.isBool v then
+      [ "--property=${n}=${if v then "yes" else "no"}" ]
+    else
+      [ "--property=${n}=${toString v}" ]
+  );
+
+  adminArgs = [
+    "--quiet"
+    "--pipe"
+    "--wait"
+    "--collect"
+    "--expand-environment=no"
+    "--property=User=${dbUser}"
+  ]
+  ++ (
+    if db.createLocally then
+      [
+        "--property=Group=${dbUser}"
+        "--property=After=postgresql-setup.service"
+      ]
+    else
+      [ "--property=DynamicUser=yes" ]
+  )
+  ++ [
+    "--property=StateDirectory=netbird-server"
+    "--property=StateDirectoryMode=0700"
+    "--property=WorkingDirectory=${stateDir}"
+    "--property=RuntimeDirectoryMode=0700"
+    "--property=UMask=0077"
+    # fixed description: the arguments (which may contain a password) would
+    # otherwise appear in the journal as the unit's description
+    "--description=netbird-server-admin"
+  ]
+  ++ lib.concatLists (
+    toProperties (
+      hardening
+      // {
+        CapabilityBoundingSet = [ "" ];
+        PrivateUsers = true;
+      }
+    )
+  )
+  ++ map (s: "--property=LoadCredential=${s.name}:${s.file}") secretList
+  ++ lib.optional (cfg.environmentFile != null) "--property=EnvironmentFile=${cfg.environmentFile}"
+  ++ lib.mapAttrsToList (n: v: "--setenv=${n}=${v}") cfg.environment;
+
+  adminRun = pkgs.writeShellScript "netbird-server-admin-run" ''
+    set -euo pipefail
+    ${renderScript} "$CREDENTIALS_DIRECTORY" "$RUNTIME_DIRECTORY/config.yaml"
+    exec ${lib.getExe' cfg.package "netbird-server"} --config "$RUNTIME_DIRECTORY/config.yaml" admin "$@"
+  '';
+
+  adminCommand = pkgs.writeShellScriptBin "netbird-server-admin" ''
+    set -euo pipefail
+    if [ "$(id -u)" -ne 0 ]; then
+      echo "netbird-server-admin: run as root" >&2
+      exit 1
+    fi
+    name="netbird-server-admin-$$"
+    # audit trail: who ran which subcommand (only plain words, never options
+    # or values, which may contain secrets)
+    words=""
+    for a in "''${@:1:2}"; do
+      if [[ "$a" =~ ^[a-z][a-z-]*$ ]]; then words="$words $a"; fi
+    done
+    ${pkgs.util-linux}/bin/logger -t netbird-server-admin -- \
+      "run by ''${SUDO_USER:-$(${pkgs.coreutils}/bin/id -un)}:$words"
+    exec ${config.systemd.package}/bin/systemd-run \
+      --unit="$name" --property=RuntimeDirectory="$name" \
+      ${lib.escapeShellArgs adminArgs} \
+      -- ${adminRun} "$@"
+  '';
 
   # Caddy in front (caddy.enable); works with or without the server on this host
   cad = cfg.caddy;
@@ -534,6 +661,18 @@ in
       '';
     };
 
+    adminCommand = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Install `netbird-server-admin` (root only), which runs
+        `netbird-server admin …` with the service's user, configuration and
+        secrets. Examples: `netbird-server-admin user change-password --email
+        <owner> --password-file -` (reset a forgotten password),
+        `netbird-server-admin mfa status`, `netbird-server-admin token list`.
+      '';
+    };
+
     setupPat = mkOption {
       type = types.bool;
       default = false;
@@ -735,10 +874,17 @@ in
           netbird-server: ${lib.concatStringsSep ", " unknownSecretPaths}. netbird-server ignores unknown
           fields silently; check for typos.
         ''
+        ++ lib.optional (defaultRoutes != [ ]) ''
+          services.netbird.combined: ${lib.concatStringsSep ", " defaultRoutes} in proxyAddresses or
+          reverseProxy trusts X-Forwarded-For from every client, which lets clients fake their address.
+          Use the address of your reverse proxy.
+        ''
         ++ lib.optional (stunsWithPassword != [ ]) ''
           services.netbird.combined: settings.server.stuns contains passwords; they end up in the
           world-readable Nix store.
         '';
+
+      environment.systemPackages = lib.optional cfg.adminCommand adminCommand;
 
       systemd.services.netbird-server = {
         description = "NetBird combined server (management, signal, relay, STUN, IdP)";
@@ -774,48 +920,14 @@ in
           WorkingDirectory = stateDir;
           UMask = "0077";
 
-          # Hardening (DynamicUser implies ProtectSystem=strict, ProtectHome=read-only,
-          # NoNewPrivileges, RestrictSUIDSGID and RemoveIPC, among others)
+          # Hardening, shared with netbird-server-admin (see `hardening` above)
           CapabilityBoundingSet = if needsPrivPort then [ "CAP_NET_BIND_SERVICE" ] else [ "" ];
           AmbientCapabilities = lib.optionals needsPrivPort [ "CAP_NET_BIND_SERVICE" ];
-          DevicePolicy = "closed";
-          LockPersonality = true;
-          MemoryDenyWriteExecute = true;
-          NoNewPrivileges = true;
-          PrivateDevices = true;
-          PrivateMounts = true;
-          PrivateTmp = true; # the GeoLite download uses os.TempDir()
-          ProcSubset = "pid";
-          ProtectClock = true;
-          ProtectControlGroups = true;
-          ProtectHome = true;
-          ProtectHostname = true;
-          ProtectKernelLogs = true;
-          ProtectKernelModules = true;
-          ProtectKernelTunables = true;
-          ProtectProc = "invisible";
-          ProtectSystem = "strict";
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_NETLINK"
-            "AF_UNIX" # PostgreSQL via socket
-          ];
-          RestrictNamespaces = true;
-          RestrictRealtime = true;
-          RestrictSUIDSGID = true;
           # Own user namespace; not combinable with CAP_NET_BIND_SERVICE (port < 1024),
           # the capability would only apply inside the namespace.
           PrivateUsers = !needsPrivPort;
-          SystemCallArchitectures = "native";
-          # No "~@resources": Go raises RLIMIT_NOFILE with setrlimit at startup.
-          # Denied calls return EPERM instead of killing the process.
-          SystemCallFilter = [
-            "@system-service"
-            "~@privileged"
-          ];
-          SystemCallErrorNumber = "EPERM";
-        };
+        }
+        // hardening;
       };
 
       networking.firewall = lib.mkMerge [

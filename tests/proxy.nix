@@ -213,5 +213,18 @@ in
           seen = peers[0].get("connection_ip") if peers else None
           verdict = "client address" if seen == client_ip else "NOT the client address"
           print(f"DIAG connection_ip={seen} client={client_ip} proxy={proxy_ip} -> {verdict}")
+
+      with subtest("logs: Caddy access log without credentials"):
+          access_log = "/var/log/caddy/access-${domain}.log"
+          proxy.succeed(f"test -s {access_log}")
+          # the API token was sent through the proxy; Caddy must not log it
+          proxy.fail(f"grep -qF -- '{pat}' {access_log}")
+          proxy.fail(f"grep -qF -- '{key}' {access_log}")
+          lines = proxy.succeed(f"wc -l < {access_log}").strip()
+          entry = json.loads(proxy.succeed(f"grep '/api/users' {access_log} | tail -n1"))
+          req = entry.get("request", {})
+          auth_logged = req.get("headers", {}).get("Authorization")
+          print(f"DIAG caddy access log: {lines} lines, remote_ip={req.get('remote_ip')},"
+                f" client_ip={req.get('client_ip')}, Authorization={auth_logged}")
     '';
 }

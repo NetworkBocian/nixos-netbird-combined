@@ -32,10 +32,17 @@ after the first submission, to keep that review small.
       socket authentication without a password
 - [x] **API token at setup** (`setupPat`), for example for the NetBird Terraform provider
 - [x] **Monitoring**: metrics port and a Prometheus example in the manual
+- [x] **Admin command** (`netbird-server-admin`): password reset, MFA and
+      tokens with the service's configuration
 
 Planned:
 
 - [ ] **nginx** as an alternative to the Caddy part, if there is demand
+- [ ] **Login rate limiting** in front of the embedded IdP (for example a
+      Caddy rate limit module or fail2ban on the access log); found in the
+      OWASP cross-check, see [docs/security-review.md](docs/security-review.md)
+- [ ] **Alerting example**: notify when `netbird-server` fails or restarts
+      repeatedly (systemd `OnFailure=` or Prometheus rules)
 - [ ] **Content-Security-Policy** for the dashboard (the upstream container
       image sets one in its nginx)
 
@@ -72,8 +79,9 @@ improved upstream. Check for existing issues first.
 
 ## Watching
 
-- Multi-factor authentication for local users of the embedded IdP: whether it
-  can be configured declaratively
+- Multi-factor authentication for local users of the embedded IdP: it can be
+  switched on with `netbird-server-admin mfa enable`; watching whether it
+  becomes a configuration setting
 - Post-quantum key exchange between peers (Rosenpass in the NetBird client)
 - New NetBird releases: configuration changes in the combined server
 

@@ -1,29 +1,70 @@
 # nixos-netbird-combined
 
-A NixOS module for NetBird's **combined server** (`netbird-server` from the
-nixpkgs package `netbird-combined`): management, signal, relay, STUN and the
-embedded identity provider (Dex) in one systemd service, without containers.
+A NixOS module that runs your own [NetBird](https://netbird.io) server
+natively as a systemd service, without containers.
 
-nixpkgs packages the combined server but has no module for it; the existing
-`services.netbird.server` covers only the older split setup (management,
-signal, Coturn). The goal of this repository is a module that can be
-contributed to nixpkgs.
+**NetBird** connects computers, servers and phones in a private network based
+on WireGuard. The server is the control plane: it manages users and devices,
+decides which device may reach which, and helps the devices find each other.
+The traffic itself goes directly from device to device, encrypted with
+WireGuard; the server's relay only steps in when a direct connection is not
+possible.
+
+Since version 0.65, NetBird ships the whole server as one program, the
+**combined server** (`netbird-server`): management, signal, relay, STUN and
+the login (an embedded Dex). nixpkgs packages it as `netbird-combined` but has
+no module for it; the existing `services.netbird.server` covers only the older
+setup with separate services and Coturn. This repository provides that module
+and is meant to be contributed to nixpkgs.
+
+**What you get**
+
+- the server as one hardened systemd service, secrets kept out of the Nix
+  store, safe defaults that fail closed
+- optional: Caddy in front with TLS, the dashboard, security headers and the
+  owner setup blocked; or a proxy on a separate host with the firewall limited
+  to it
+- optional: a local PostgreSQL, and `netbird-server-admin` for password resets,
+  MFA and tokens
+- tests for all of it (evaluation checks and three VM tests) and a
+  [security review](docs/security-review.md) that maps each control to its test
+
+**Start here:** [Getting started](docs/getting-started.md) takes you from an
+empty host to two connected devices.
 
 ## How it fits together
 
-```text
-                         TCP 443 (HTTPS)                    TCP 8080 (HTTP, gRPC over h2c)
- NetBird clients ─────────────────────────▶ reverse proxy ─────────────────────────────▶ netbird-server
- and browsers                               (Caddy part of                              ├ management (API, gRPC)
-      │                                      this module)                               ├ signal (gRPC)
-      │                                     ├ /api, /oauth2, /relay, gRPC → server      ├ relay (WebSocket)
-      │                                     ├ /api/setup → 403                          ├ STUN
-      │                                     └ everything else → dashboard files         └ identity provider (Dex)
-      │                                                                                     └ optional: Keycloak or
-      │                    UDP 3478 (STUN, directly)                                          another OIDC provider
-      └───────────────────────────────────────────────────────────────────────────────────▶
- Peers then talk to each other directly over WireGuard (UDP), or through the relay if that fails.
+```mermaid
+flowchart TB
+    clients["NetBird clients<br/>and browsers"]
+
+    subgraph proxy["Reverse proxy · TCP 443 (HTTPS)<br/>Caddy part of this module"]
+        direction LR
+        setup["/api/setup<br/>→ 403"]
+        routes["/api, /oauth2,<br/>/relay, gRPC"]
+        dash["everything else<br/>→ dashboard files"]
+    end
+
+    subgraph server["netbird-server · TCP 8080 (HTTP, gRPC over h2c)"]
+        direction LR
+        mgmt["management"]
+        signal["signal"]
+        relay["relay<br/>(WebSocket)"]
+        idp["identity provider<br/>(Dex)"]
+        stun["STUN<br/>UDP 3478"]
+    end
+
+    ext["optional: Keycloak or<br/>another OIDC provider"]
+
+    clients -->|HTTPS| proxy
+    routes -->|"HTTP / h2c"| server
+    clients -.->|"UDP 3478, directly"| stun
+    idp -.-> ext
 ```
+
+Clients reach the server through the reverse proxy (HTTPS) and send STUN
+directly to UDP 3478. Afterwards, peers talk to each other directly over
+WireGuard (UDP), or through the relay if a direct connection fails.
 
 | Term | Meaning here |
 |---|---|
@@ -36,10 +77,10 @@ contributed to nixpkgs.
 
 ## Status
 
-- Tested on NixOS 26.11 (NetBird 0.82.0): 51 evaluation checks, the render
+- Tested on NixOS 26.11 (NetBird 0.82.0): 56 evaluation checks, the render
   script, the generated Caddy configurations and three VM tests (server with
-  two clients, 11 subtests; Caddy on a proxy host with a client, 9; local
-  PostgreSQL, 5). The module without the new options (reverse proxy,
+  two clients, 13 subtests; Caddy on a proxy host with a client, 10; local
+  PostgreSQL, 6). The module without the new options (reverse proxy,
   PostgreSQL, `setupPat`) was also tested against nixpkgs master `2f1f930b`
   (NetBird 0.83.2).
 - Running in a homelab since 2026-12-05 in an unprivileged Incus (LXC)
@@ -57,6 +98,7 @@ contributed to nixpkgs.
 | [Manual chapter](modules/combined.md) | options, reverse proxy, secrets, PostgreSQL, monitoring, GeoLite, backups, security and privacy |
 | [Operations](docs/operations.md) | backups, restore, updates, rotating secrets, external identity provider, emergency login |
 | [Troubleshooting](docs/troubleshooting.md) | error messages and their causes |
+| [Security review](docs/security-review.md) | threats, controls and the test that proves each one; what is logged where |
 | [Roadmap](ROADMAP.md) | what is planned |
 | [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | how to help, how to report vulnerabilities |
 
@@ -150,6 +192,7 @@ as a chapter of the NixOS manual.
 | `caddy.enable` | Caddy virtual host with all routes, the dashboard, security headers and `/api/setup` blocked; `caddy.backend` for a separate proxy host |
 | `database.createLocally` | local PostgreSQL for the stores, peer authentication without a password |
 | `setupPat` | the owner setup returns an API token, e.g. for the NetBird Terraform provider |
+| `adminCommand` | install `netbird-server-admin`: password reset, MFA, tokens with the service's configuration (default: on) |
 
 All options are under `services.netbird.combined`.
 
@@ -205,6 +248,9 @@ Dex requires a bcrypt hash for the local owner password, while
 [BSI TR-02102-1](https://www.bsi.bund.de/dok/TR-02102-en) recommends Argon2id; prefer an external identity provider with MFA for daily
 use.
 
+Every threat, its control and the test that verifies it, plus what is logged
+where, are listed in [docs/security-review.md](docs/security-review.md).
+
 This is a technical review, not a certification. The module can support
 controls of frameworks such as ISO/IEC 27001/27002, BSI IT-Grundschutz or NIS2
 (for example secret handling, hardening, logging), but compliance is a property
@@ -218,7 +264,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 bash tests/run.sh            # all checks with a summary (needs flakes; VM tests need KVM)
 nix flake check              # the same without the summary and the format check
 
-nix-build tests -A eval      # without flakes: evaluation checks (51 cases, incl. both examples)
+nix-build tests -A eval      # without flakes: evaluation checks (56 cases, incl. both examples)
 nix-build tests -A render    # render script, seconds, no VM
 nix-build tests -A caddy     # generated Caddy configurations (caddy adapt)
 nix-build tests -A vm        # server and two clients, needs KVM
@@ -269,10 +315,12 @@ Issues and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Credits
 
 The approach of passing secrets with `LoadCredential=` and merging them into
-the configuration with `jq`, and a few lines, are adapted from
+the configuration with `jq`, the admin command, the local PostgreSQL setup and
+a few lines are adapted from
 [tioan/nixos-netbird-server](https://github.com/tioan/nixos-netbird-server)
-(MIT). Its scope is broader (Traefik, reverse proxy, upload server); this
-module focuses on the combined server and its tests.
+(MIT). Its scope is broader (Traefik, NetBird's reverse proxy, the debug
+bundle upload server); this module focuses on the combined server and its
+tests.
 
 ## Use of AI
 

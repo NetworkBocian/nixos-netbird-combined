@@ -159,6 +159,22 @@ in
             f"-H 'Content-Type: application/json' -d '{key_req}'"
         ))["key"]
 
+    with subtest("admin command (netbird-server-admin)"):
+        print(server.succeed("netbird-server-admin mfa status"))
+        print(server.succeed("netbird-server-admin token create --name vm-test"))
+        server.succeed(
+            "echo 'Another-VM-Test-Passw0rd!'"
+            " | netbird-server-admin user change-password --email admin@netbird.test --password-file -"
+        )
+        # root only
+        status, out = server.execute("runuser -u nobody -- netbird-server-admin mfa status 2>&1")
+        print(out)
+        assert status != 0 and "run as root" in out, f"exit {status}: {out}"
+        # its rendered configuration is gone, the service's own is untouched
+        server.fail("ls -d /run/netbird-server-admin-*")
+        server.succeed("test -s /run/netbird-server/config.yaml")
+        server.succeed("systemctl is-active netbird-server.service")
+
     ips = {}
     for client in [client1, client2]:
         with subtest(f"{client.name} enrolls with the setup key"):
@@ -203,5 +219,19 @@ in
         server.wait_for_open_port(8080)
         users = json.loads(server.succeed(f"curl -sf {server_url}/api/users {auth}"))
         assert any(u["email"] == "admin@netbird.test" for u in users), users
+
+    with subtest("logs: no secrets in the journal, admin commands are recorded"):
+        journal = "journalctl -b --no-pager"
+        server.fail(f"{journal} | grep -qF -f /run/netbird-test/store-key")
+        server.fail(f"{journal} | grep -qF -f /run/netbird-test/auth-secret")
+        for value in [pat, "Netbird-VM-Test-Passw0rd!", "Another-VM-Test-Passw0rd!"]:
+            server.fail(f"{journal} | grep -qF -- '{value}'")
+        # audit line of netbird-server-admin: who ran which subcommand, no values
+        server.succeed(f"{journal} -t netbird-server-admin | grep -q 'run by root: user change-password'")
+        print(server.succeed(f"{journal} -t netbird-server-admin"))
+        # the setup key on the clients (printed only)
+        for c in [client1, client2]:
+            found = c.execute(f"{journal} | grep -qF -- '{key}'")[0] == 0
+            print(f"DIAG setup key in the journal of {c.name}: {'FOUND' if found else 'no'}")
   '';
 }
