@@ -7,7 +7,7 @@ as root on the server.
 
 | What | Where |
 |---|---|
-| State (SQLite databases, GeoLite files) | `/var/lib/netbird-server`, a symlink to `/var/lib/private/netbird-server` (`DynamicUser=`) |
+| State (SQLite databases, GeoLite files) | `/var/lib/netbird-server`, a symlink to `/var/lib/private/netbird-server` (`DynamicUser=`); with `database.createLocally` a plain directory, the data in PostgreSQL |
 | Rendered configuration (contains the secrets) | `/run/netbird-server/config.yaml`, mode 0600, removed when the service stops |
 | Logs | `journalctl -u netbird-server` |
 | Ports | 8080/tcp (HTTP, gRPC, relay, IdP), 3478/udp (STUN), 9090/tcp (metrics), 33073/tcp (legacy gRPC) |
@@ -35,6 +35,10 @@ systemctl stop netbird-server
 # back up /var/lib/private/netbird-server with your backup tool
 systemctl start netbird-server
 ```
+
+With `database.createLocally`, back up the PostgreSQL databases
+`netbird-server`, `netbird-server-events` and `netbird-server-auth` instead
+(for example with `services.postgresqlBackup`), plus the store key.
 
 Settings made in the dashboard (identity providers, users, policies, setup
 keys) live only in the database, not in your Nix configuration. The backup is

@@ -25,8 +25,8 @@ contributed to nixpkgs.
 | Document | Content |
 |---|---|
 | [Getting started](docs/getting-started.md) | from an empty host to two connected peers, with a check after each step |
-| [Example](examples/caddy.nix) | server, dashboard and Caddy on one host (tested) |
-| [Manual chapter](modules/combined.md) | options, secrets, GeoLite, backups, security and privacy |
+| [Examples](examples/) | [server, dashboard and Caddy on one host](examples/caddy.nix), [Caddy on a separate proxy host](examples/proxy-host.nix) (both checked by the tests) |
+| [Manual chapter](modules/combined.md) | options, reverse proxy, secrets, PostgreSQL, monitoring, GeoLite, backups, security and privacy |
 | [Operations](docs/operations.md) | backups, restore, updates, rotating secrets, external identity provider, emergency login |
 | [Troubleshooting](docs/troubleshooting.md) | error messages and their causes |
 | [Roadmap](ROADMAP.md) | what is planned |
@@ -37,11 +37,9 @@ contributed to nixpkgs.
 - NixOS with the `netbird-combined` package; tested with NixOS 26.11 and
   nixpkgs master, older releases are untested.
 - A reverse proxy that terminates TLS on port 443 and forwards to port 8080
-  (gRPC over h2c, WebSocket for the relay). A Caddy example is in the manual
-  chapter.
+  (gRPC over h2c, WebSocket for the relay). The module can set up Caddy for
+  you (`caddy.enable`), on the same host or on a separate proxy host.
 - The secret files on the host, for example from sops-nix or agenix.
-- For the web interface: the existing `services.netbird.server.dashboard`
-  module (static files, served by the reverse proxy).
 
 ## Usage
 
@@ -98,12 +96,13 @@ in
 ```
 
 A complete, tested example with the dashboard and Caddy on one host is in
-[`examples/caddy.nix`](examples/caddy.nix).
+[`examples/caddy.nix`](examples/caddy.nix), one with Caddy on a separate proxy
+host in [`examples/proxy-host.nix`](examples/proxy-host.nix).
 
-The full documentation, including a Caddy example, the dashboard, how to create
-the secrets, backups and a section on security and privacy, is in
-[`modules/combined.md`](modules/combined.md). It is written as a chapter of the
-NixOS manual.
+The full documentation, including the reverse proxy, the dashboard, how to
+create the secrets, PostgreSQL, monitoring, backups and a section on security
+and privacy, is in [`modules/combined.md`](modules/combined.md). It is written
+as a chapter of the NixOS manual.
 
 ### Options
 
@@ -117,6 +116,10 @@ NixOS manual.
 | `environmentFile` | file with secret `NB_*` variables |
 | `environment` | non-secret `NB_*` variables |
 | `openFirewall` | open 8080/tcp (reverse proxy) and 3478/udp (STUN) |
+| `proxyAddresses` | reverse proxy on another host: open 8080/tcp for these addresses only and trust their `X-Forwarded-For` |
+| `caddy.enable` | Caddy virtual host with all routes, the dashboard, security headers and `/api/setup` blocked; `caddy.backend` for a separate proxy host |
+| `database.createLocally` | local PostgreSQL for the stores, peer authentication without a password |
+| `setupPat` | the owner setup returns an API token, e.g. for Terraform or OpenTofu |
 
 All options are under `services.netbird.combined`.
 
@@ -130,9 +133,11 @@ All options are under `services.netbird.combined`.
   itself would silently replace an empty store key, which makes encrypted data
   unreadable.
 - **Safe defaults for the reverse proxy.** Only localhost may set
-  `X-Forwarded-For` unless `settings.server.reverseProxy.trustedPeers` says
-  otherwise (netbird-server alone trusts every source). The examples block the
-  owner setup (`/api/setup`) at the proxy, which is open until an owner exists.
+  `X-Forwarded-For` unless `proxyAddresses` or
+  `settings.server.reverseProxy.trustedPeers` say otherwise (netbird-server
+  alone trusts every source). The Caddy part blocks the owner setup
+  (`/api/setup`), which is open until an owner exists, and sends security
+  headers. `proxyAddresses` opens port 8080 for the proxy only.
 - **Rejects mistakes at evaluation time:** secrets in `settings` or
   `environment`, DSNs with passwords, `reverseProxy` entries that are not CIDRs
   (netbird-server drops them silently), malformed `secretFiles` keys. Warns
@@ -176,20 +181,29 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 ## Tests
 
 ```sh
-nix flake check              # with flakes: all checks below (the VM test needs KVM)
+bash tests/run.sh            # all checks with a summary (needs flakes; VM tests need KVM)
+nix flake check              # the same without the summary and the format check
 
-nix-build tests -A eval      # without flakes: evaluation checks (29 cases, incl. the example)
+nix-build tests -A eval      # without flakes: evaluation checks (51 cases, incl. both examples)
 nix-build tests -A render    # render script, seconds, no VM
+nix-build tests -A caddy     # generated Caddy configurations (caddy adapt)
 nix-build tests -A vm        # server and two clients, needs KVM
+nix-build tests -A vm-proxy     # server, Caddy proxy host and a client
+nix-build tests -A vm-postgres  # server with a local PostgreSQL
 ```
 
 Without flakes, use `-I nixpkgs=<path or tarball>` to test against another
 nixpkgs.
 
-The VM test enrolls two clients (the existing nixpkgs client module) with a
-setup key created through the management API, pings in both directions,
-restarts the server and checks that the state survives, and checks that an
-emptied store key stops the service instead of being replaced.
+- `vm` enrolls two clients (the existing nixpkgs client module) with a setup
+  key created through the management API, pings in both directions, restarts
+  the server and checks that the state survives, and checks that an emptied
+  store key stops the service instead of being replaced.
+- `vm-proxy` puts Caddy on a separate host with a test CA and checks that a
+  client joins through it, that `/api/setup` is blocked, the security headers,
+  the dashboard, and that port 8080 is reachable from the proxy only.
+- `vm-postgres` checks the databases, their owner, that no SQLite files are
+  used and that the data survives a restart.
 
 ## Problems this addresses
 

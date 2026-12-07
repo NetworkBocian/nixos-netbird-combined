@@ -12,13 +12,10 @@ The server listens for HTTP and gRPC (h2c) on port 8080 and expects a reverse
 proxy that terminates TLS on port 443. STUN (UDP 3478) is reached directly.
 
 ```nix
-{ config, ... }:
 {
   services.netbird.combined = {
     enable = true;
     domain = "netbird.example.com";
-    # openFirewall = true opens 8080/tcp (for a proxy on another host) and the
-    # STUN port; with the proxy on this host only STUN and the proxy are opened below
     secretFiles = {
       # any string
       "server.authSecret" = "/run/secrets/netbird/auth-secret";
@@ -27,61 +24,60 @@ proxy that terminates TLS on port 443. STUN (UDP 3478) is reached directly.
       # base64 of 16, 24 or 32 bytes
       "server.auth.sessionCookieEncryptionKey" = "/run/secrets/netbird/cookie-key";
     };
-    # Only the reverse proxy may set X-Forwarded-For. The default,
-    # [ "127.0.0.1/32" "::1/128" ], fits a proxy on the same host.
-    # settings.server.reverseProxy.trustedPeers = [ "10.0.0.2/32" ];
+    # Caddy on this host: TLS through ACME, the routes below, the dashboard,
+    # security headers and /api/setup blocked
+    caddy.enable = true;
   };
 
   networking.firewall = {
     allowedTCPPorts = [ 80 443 ];
     allowedUDPPorts = [ 3478 ];
   };
-
-  # Dashboard: static files of the existing dashboard module, served by the proxy
-  services.netbird.server.dashboard = {
-    enable = true;
-    enableNginx = false;
-    managementServer = "https://netbird.example.com";
-    settings = {
-      AUTH_AUTHORITY = "https://netbird.example.com/oauth2";
-      # the combined server expects the client ID "netbird-dashboard"
-      AUTH_AUDIENCE = "netbird-dashboard";
-      AUTH_CLIENT_ID = "netbird-dashboard";
-      AUTH_SUPPORTED_SCOPES = "openid profile email groups";
-      AUTH_REDIRECT_URI = "/nb-auth";
-      AUTH_SILENT_REDIRECT_URI = "/nb-silent-auth";
-      USE_AUTH0 = false;
-    };
-  };
-
-  services.caddy.virtualHosts."netbird.example.com".extraConfig = ''
-    # the owner setup is open until an owner exists; create the owner on the
-    # server itself. A handle with a path matcher runs before the named ones below.
-    handle /api/setup {
-      respond 403
-    }
-
-    # gRPC (management, signal) over HTTP/2 without TLS
-    @grpc header Content-Type application/grpc*
-    handle @grpc {
-      reverse_proxy h2c://127.0.0.1:8080
-    }
-
-    # relay, WebSocket proxy, REST API, embedded IdP
-    @backend path /relay* /ws-proxy/* /api/* /oauth2/*
-    handle @backend {
-      reverse_proxy 127.0.0.1:8080
-    }
-
-    # everything else: dashboard
-    handle {
-      root * ${config.services.netbird.server.dashboard.finalDrv}
-      try_files {path} {path}.html {path}index.html {path}/index.html =404
-      file_server
-    }
-  '';
 }
 ```
+
+[](#opt-services.netbird.combined.caddy.enable) creates a virtual host for
+`domain` with these routes:
+
+| Request | Goes to |
+|---|---|
+| `/api/setup` | 403 ([](#opt-services.netbird.combined.caddy.blockSetup)) |
+| `Content-Type: application/grpc*` (management, signal) | netbird-server over h2c |
+| `/relay*`, `/ws-proxy/*`, `/api/*`, `/oauth2/*` | netbird-server over HTTP |
+| everything else | the dashboard (`services.netbird.server.dashboard`, static files), or 404 with [](#opt-services.netbird.combined.caddy.dashboard) disabled |
+
+With another reverse proxy, configure the same routes; gRPC needs HTTP/2
+towards netbird-server, the relay needs WebSocket. Do not set a read or idle
+timeout on these routes: management and signal are long-lived gRPC streams.
+
+### Reverse proxy on another host {#module-services-netbird-combined-proxy-host}
+
+On the proxy host, the Caddy part works without the server:
+
+```nix
+services.netbird.combined = {
+  domain = "netbird.example.com";
+  caddy = {
+    enable = true;
+    backend = "10.0.0.3:8080"; # address of netbird-server
+  };
+};
+```
+
+On the server host, [](#opt-services.netbird.combined.proxyAddresses) opens
+port 8080 for the proxy only (with the iptables or nftables firewall) and
+lets only the proxy set `X-Forwarded-For`:
+
+```nix
+services.netbird.combined = {
+  # enable, domain and secretFiles as above, without caddy
+  proxyAddresses = [ "10.0.0.2/32" ];
+  openFirewall = true; # STUN; 8080 stays limited to proxyAddresses
+};
+```
+
+Clients send STUN (UDP 3478) to the host of the domain, which is then the proxy;
+forward UDP 3478 from there to the server.
 
 ### Creating the owner {#module-services-netbird-combined-owner}
 
@@ -95,8 +91,16 @@ curl -sf -X POST http://127.0.0.1:8080/api/setup \
   -d '{"email":"admin@example.com","password":"…","name":"Admin"}'
 ```
 
-Alternatively, leave the path open until the owner is created and add the
-block afterwards.
+Alternatively, leave the path open until the owner is created
+([](#opt-services.netbird.combined.caddy.blockSetup) `= false`) and block it
+afterwards.
+
+With [](#opt-services.netbird.combined.setupPat), the setup also returns a
+personal access token when the request contains `"create_pat": true` (and
+optionally `"pat_expire_in": <days>`). It is meant for automation without the
+dashboard, for example managing groups and policies with the NetBird Terraform
+or OpenTofu provider right after the installation. The token has the owner's
+rights: store it like a password and let it expire.
 
 Further identity providers (for example Keycloak or any generic OIDC provider) are added
 in the dashboard under *Settings → Identity Providers*; they sit behind the
@@ -131,6 +135,48 @@ replace an empty store key with a new random one. Secret-looking variables
 a password) are rejected in [](#opt-services.netbird.combined.environment),
 which ends up in the Nix store as well.
 
+## PostgreSQL {#module-services-netbird-combined-postgresql}
+
+By default the stores are SQLite files in the data directory. With
+[](#opt-services.netbird.combined.database.createLocally), the main store, the
+activity events and the embedded IdP use PostgreSQL on the same host:
+
+```nix
+services.netbird.combined.database.createLocally = true;
+```
+
+The module enables `services.postgresql`, creates the databases
+`netbird-server`, `netbird-server-events` and `netbird-server-auth` owned by
+the role `netbird-server`, and sets the DSNs. The connection uses the Unix
+socket with peer authentication, so there is no password. The access log
+follows the main store. Because peer authentication needs a stable user name,
+the service then runs as the static system user `netbird-server` instead of a
+`DynamicUser`.
+
+Switching an existing installation from SQLite does not migrate its data.
+For an external PostgreSQL server, set the DSNs yourself; a DSN with a password
+belongs in [](#opt-services.netbird.combined.secretFiles)
+(`"server.store.dsn"`, `"server.activityStore.dsn"`, `"server.authStore.dsn"`).
+
+## Monitoring {#module-services-netbird-combined-monitoring}
+
+netbird-server serves Prometheus metrics on port 9090 (`/metrics`,
+`settings.server.metricsPort`), on all addresses. The firewall keeps the port
+closed; scrape it locally or open it for the monitoring host only:
+
+```nix
+services.prometheus.scrapeConfigs = [
+  {
+    job_name = "netbird-server";
+    static_configs = [ { targets = [ "127.0.0.1:9090" ]; } ];
+  }
+];
+```
+
+For availability, check the unit state or
+`https://<domain>/oauth2/.well-known/openid-configuration` (see the notes on
+`/health` below).
+
 ## GeoLite databases {#module-services-netbird-combined-geolite}
 
 By default, netbird-server checks online for newer GeoLite databases at every
@@ -147,8 +193,12 @@ Set `NB_DISABLE_GEOLOCATION=true` in
 The state is in `/var/lib/netbird-server`. Because the service uses
 `DynamicUser=`, this is a symlink to `/var/lib/private/netbird-server`; back up
 the latter. With the default SQLite store, stop the service (or snapshot the
-file system) for a consistent copy. A backup is only usable together with the
-store key from [](#opt-services.netbird.combined.secretFiles).
+file system) for a consistent copy. With
+[](#opt-services.netbird.combined.database.createLocally) the directory is a
+plain `/var/lib/netbird-server` and the data is in PostgreSQL: back up the three
+databases (for example with `services.postgresqlBackup`). A backup is only
+usable together with the store key from
+[](#opt-services.netbird.combined.secretFiles).
 
 ## Security and privacy considerations {#module-services-netbird-combined-security}
 
@@ -156,27 +206,33 @@ What the module takes care of:
 
 - Secrets never enter the Nix store (see above). The rendered configuration lives
   in `/run/netbird-server` (mode 0600) and is removed when the service stops.
-- The service runs as a `DynamicUser` without capabilities, in its own user
-  namespace and with the usual systemd sandboxing
+- The service runs as a `DynamicUser` (a static user with a local
+  PostgreSQL) without capabilities, in its own user namespace and with the
+  usual systemd sandboxing
   (`systemd-analyze security` reports an exposure level of about 1.2).
   A `listenAddress` port below 1024 adds `CAP_NET_BIND_SERVICE` and disables
   `PrivateUsers=`.
+- The Caddy part blocks `/api/setup` and sends `Strict-Transport-Security`,
+  `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`.
+  `proxyAddresses` limits port 8080 to the reverse proxy.
 - Evaluation fails for secrets in `settings` or `environment`, and for
-  `reverseProxy` entries that are not CIDRs (netbird-server would drop them
+  `reverseProxy` entries or `proxyAddresses` that are not CIDRs (netbird-server would drop them
   silently). It warns if `reverseProxy.trustedPeers` is empty, if the log level
   is `debug` or `trace` (secrets are partially logged), and about unknown
   `secretFiles` keys.
 
 What is left to the administrator:
 
-- Set `settings.server.reverseProxy.trustedPeers` to the address of the
-  reverse proxy if it does not run on the same host. The default trusts only
-  localhost; an empty list makes netbird-server accept `X-Forwarded-For` from
-  every client (the module warns about that).
-- Block `/api/setup` at the reverse proxy (see the Caddy example): until an
-  owner exists, anyone who reaches it can create the owner account.
+- With a reverse proxy on another host, set
+  [](#opt-services.netbird.combined.proxyAddresses) (or
+  `settings.server.reverseProxy.trustedPeers`) to its address. The default
+  trusts only localhost; an empty list makes netbird-server accept
+  `X-Forwarded-For` from every client (the module warns about that).
+- With a reverse proxy other than the Caddy part, block `/api/setup` there:
+  until an owner exists, anyone who reaches it can create the owner account.
 - Keep the firewall enabled: the metrics port (9090) and the legacy gRPC port
-  (33073, without TLS) listen on all addresses.
+  (33073, without TLS) listen on all addresses. With `openFirewall` and no
+  `proxyAddresses`, port 8080 is open to every source.
 - netbird-server sends anonymous usage statistics (counts of accounts, peers,
   rules and similar, the version and an installation ID) to
   `metrics.netbird.io` unless `settings.server.disableAnonymousMetrics = true`.

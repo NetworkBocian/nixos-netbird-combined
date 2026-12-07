@@ -7,7 +7,7 @@ Thank you for helping. Issues and pull requests are welcome; see
 
 1. Run the tests:
    ```shell
-   nix flake check                 # with flakes (the VM test needs KVM)
+   bash tests/run.sh               # all checks with a summary (flakes; VM tests need KVM)
    nix-build tests                 # without flakes
    ```
 2. Format Nix files with `nixfmt` (RFC style, as in nixpkgs).

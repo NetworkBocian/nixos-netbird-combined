@@ -13,36 +13,37 @@ nixpkgs submission; suggestions and help are welcome, just open an issue.
 - [ ] Answer [netbirdio/netbird#6910](https://github.com/netbirdio/netbird/discussions/6910)
       and update the NixOS wiki page "Netbird" once the module is merged
 
-## Module: planned options
+## Module
 
-I want to add these after the first nixpkgs submission. They make common setups
-easier and safer; they are left out of the first submission only to keep that
-review small, and will follow as separate changes.
+Done in this repository; they will be proposed to nixpkgs as separate changes
+after the first submission, to keep that review small.
 
-- [ ] **Reverse proxy integration**: optional virtual host for Caddy and/or
-      nginx with the routes the combined server needs (gRPC over h2c, relay
-      WebSocket, API, embedded IdP) and the dashboard, similar to `enableNginx`
-      in the existing split module
-- [ ] **Firewall limited to the proxy**: an option such as `proxyAddresses`
-      that opens port 8080 only for the reverse proxy instead of every source
-      (netbird-server binds all addresses, the host part of `listenAddress` is
-      ignored)
-- [ ] **Local PostgreSQL**: optionally create the database and user
-      (`services.postgresql`) when `settings.server.store.engine = "postgres"`,
-      using socket authentication so no password is needed
-- [ ] **Owner setup through the proxy**: test in the VM that the Caddy example
-      really answers `/api/setup` with 403 (today only the configuration is
-      checked)
-- [ ] **Security headers** for the dashboard and API when the proxy
-      integration is used (HSTS, `X-Content-Type-Options`,
-      `X-Frame-Options: SAMEORIGIN`, referrer policy)
-- [ ] **Monitoring**: document or wire up the metrics port for Prometheus
+- [x] **Reverse proxy integration for Caddy** (`caddy.enable`): virtual host
+      with the routes the combined server needs (gRPC over h2c, relay
+      WebSocket, API, embedded IdP) and the dashboard, on the same host or on a
+      separate proxy host (`caddy.backend`)
+- [x] **Security headers** in the Caddy part (HSTS, `X-Content-Type-Options`,
+      `X-Frame-Options: SAMEORIGIN`, referrer policy, no `Server` header)
+- [x] **Owner setup through the proxy**: the VM test checks that Caddy answers
+      `/api/setup` with 403
+- [x] **Firewall limited to the proxy** (`proxyAddresses`): port 8080 only for
+      the reverse proxy, with iptables or nftables
+- [x] **Local PostgreSQL** (`database.createLocally`): databases and role,
+      socket authentication without a password
+- [x] **API token at setup** (`setupPat`), for Terraform or OpenTofu
+- [x] **Monitoring**: metrics port and a Prometheus example in the manual
+
+Planned:
+
+- [ ] **nginx** as an alternative to the Caddy part, if there is demand
+- [ ] **Content-Security-Policy** for the dashboard (the upstream container
+      image sets one in its nginx)
 
 ## Tests
 
 - [ ] Relayed connection in the VM test (block UDP between the clients and
       check that peers connect through the relay)
-- [ ] Test with PostgreSQL as the store
+- [x] Test with PostgreSQL as the store
 - [ ] Run the flake checks on `aarch64-linux`
 - [ ] TLS served directly by netbird-server (`settings.server.tls`), which is
       currently not covered

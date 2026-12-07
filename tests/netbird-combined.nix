@@ -5,8 +5,7 @@
 # enrolled with a setup key that is created through the management API, so
 # the test needs no external identity provider:
 #   POST /api/setup (create_pat) -> personal access token -> POST /api/setup-keys
-# Setup-time PAT issuance needs NB_SETUP_PAT_ENABLED=true; this is a test-only
-# setting and must not be used in production.
+# Setup-time PAT issuance is enabled with the module option `setupPat`.
 { pkgs, lib, ... }:
 
 let
@@ -72,10 +71,8 @@ in
             "server.authSecret" = "/run/netbird-test/auth-secret";
             "server.store.encryptionKey" = "/run/netbird-test/store-key";
           };
-          environment = {
-            NB_DISABLE_GEOLOCATION = "true"; # no internet in the VM
-            NB_SETUP_PAT_ENABLED = "true"; # test only, see header
-          };
+          setupPat = true;
+          environment.NB_DISABLE_GEOLOCATION = "true"; # no internet in the VM
         };
 
         environment.systemPackages = [
@@ -124,6 +121,11 @@ in
         # legacy gRPC port listens but must not be reachable from outside
         server.succeed("ss -tlnp | grep -q ':33073 '")
         client1.fail("nc -z -w 3 server 33073")
+
+    with subtest("metrics endpoint"):
+        server.wait_until_succeeds("curl -sf http://127.0.0.1:9090/metrics | grep -q '^# HELP'")
+        # the metrics port is not opened in the firewall
+        client1.fail("nc -z -w 3 server 9090")
 
     with subtest("embedded IdP issuer"):
         issuer = server.succeed(
