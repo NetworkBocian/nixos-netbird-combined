@@ -140,6 +140,41 @@ let
     cidrWithoutMask = failsWith "must be CIDRs" (
       lib.recursiveUpdate base { settings.server.reverseProxy.trustedPeers = [ "10.0.0.1" ]; }
     );
+    # entries netip.ParsePrefix rejects (netbird-server would drop them silently)
+    cidrInvalidEntries =
+      lib.all
+        (
+          e:
+          failsWith "must be CIDRs" (
+            lib.recursiveUpdate base { settings.server.reverseProxy.trustedPeers = [ e ]; }
+          )
+        )
+        [
+          "10.0.0.1/99"
+          "999.1.1.1/24"
+          "10.0.0.01/32"
+          "10.0.0.0/08"
+          ":::/64"
+          "::/129"
+          "gggg::/64"
+          "abc/12"
+        ];
+    cidrValidEntries =
+      failedAssertions (
+        lib.recursiveUpdate base {
+          settings.server.reverseProxy.trustedPeers = [
+            "10.0.0.2/32"
+            "0.0.0.0/0"
+            "192.168.1.0/24"
+            "::1/128"
+            "fd00::/8"
+            "2001:db8::1/64"
+          ];
+        }
+      ) == [ ];
+    proxyAddressesInvalid = failsWith "proxyAddresses must be CIDRs" (
+      base // { proxyAddresses = [ "10.0.0.2/33" ]; }
+    );
     # default: no online GeoLite check at start (0.82 would not start without internet)
     geoliteOfflineByDefault =
       (evalWith base).config.services.netbird.combined.settings.server.disableGeoliteUpdate;

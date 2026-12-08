@@ -18,7 +18,7 @@ otherwise.
 | Message | Meaning |
 |---|---|
 | `… would end up in the Nix store` | a secret in `settings` or `environment`; move it to `secretFiles` or `environmentFile` |
-| `… must be CIDRs` | an entry like `10.0.0.2` without `/32`; netbird-server would silently ignore it |
+| `… must be CIDRs` | an entry like `10.0.0.2` without `/32`, or an invalid one (`10.0.0.1/99`, `10.0.0.01/32`, `:::/64`); netbird-server would silently ignore it. IPv4-mapped IPv6 (`::ffff:10.0.0.1/128`) is not accepted either: write the IPv4 form |
 | `trustedPeers is empty` | netbird-server would trust `X-Forwarded-For` from every client; set the reverse proxy address or keep the default |
 | `secretFiles contains keys that are not known secret fields` | probably a typo; netbird-server ignores unknown fields |
 | `log level debug … logs the first characters of NB_* secrets` | do not use debug logging in production |

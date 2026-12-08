@@ -1,0 +1,66 @@
+# Runs the checks from tests/run.sh on every push and pull request.
+# Fast checks (format, eval, render, caddy) always; the VM tests need KVM,
+# which the GitHub-hosted Linux runners provide after a udev rule.
+# License: MIT
+name: checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: format, eval, render, caddy
+        env:
+          LOGDIR: ${{ runner.temp }}/netbird-test-logs
+        run: bash tests/run.sh format eval render caddy
+      - name: upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-fast
+          path: ${{ runner.temp }}/netbird-test-logs
+
+  vm:
+    needs: fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [vm, vm-proxy, vm-postgres]
+    steps:
+      - uses: actions/checkout@v4
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            system-features = nixos-test benchmark big-parallel kvm
+      - name: ${{ matrix.check }}
+        env:
+          LOGDIR: ${{ runner.temp }}/netbird-test-logs
+        run: bash tests/run.sh ${{ matrix.check }}
+      - name: upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.check }}
+          path: ${{ runner.temp }}/netbird-test-logs

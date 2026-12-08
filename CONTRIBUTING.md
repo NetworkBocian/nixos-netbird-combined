@@ -10,6 +10,9 @@ Thank you for helping. Issues and pull requests are welcome; see
    bash tests/run.sh               # all checks with a summary (flakes; VM tests need KVM)
    nix-build tests                 # without flakes
    ```
+   GitHub Actions runs the same checks on every push and pull request
+   (`.github/workflows/checks.yml`); the logs of a failed check are attached
+   to the run.
 2. Format Nix files with `nixfmt` (RFC style, as in nixpkgs).
 3. Add a test for new behavior: an evaluation case in `tests/eval.nix` for
    options and assertions, the VM test for runtime behavior.

@@ -154,8 +154,32 @@ let
     || (lib.hasSuffix "_DSN" n && dsnHasPassword cfg.environment.${n})
   ) (lib.attrNames cfg.environment);
 
-  # netbird-server silently drops invalid entries, so check the CIDRs here
-  isCidr = s: builtins.match "[0-9a-fA-F.:]+/[0-9]+" s != null;
+  # netbird-server parses these with netip.ParsePrefix and silently drops
+  # invalid entries; if none is left, trustedPeers is empty and it trusts
+  # X-Forwarded-For from every client. So check them strictly here:
+  # IPv4 with octets <= 255 and a prefix <= 32, no leading zeros (rejected by
+  # netip); IPv6 through lib.network (RFC 4291 forms, prefix <= 128). An
+  # explicit prefix length is required in both cases.
+  ipv4Cidr = builtins.match "(0|[1-9][0-9]{0,2})[.](0|[1-9][0-9]{0,2})[.](0|[1-9][0-9]{0,2})[.](0|[1-9][0-9]{0,2})/(0|[1-9][0-9]?)";
+  isIpv6Cidr =
+    s:
+    lib.hasInfix ":" s
+    && builtins.match ".*/(0|[1-9][0-9]{0,2})" s != null
+    && (builtins.tryEval (
+      let
+        a = lib.network.ipv6.fromString s;
+      in
+      builtins.deepSeq a true
+    )).success;
+  isCidr =
+    s:
+    let
+      m4 = ipv4Cidr s;
+    in
+    if m4 != null then
+      lib.all (x: lib.toInt x <= 255) (lib.init m4) && lib.toInt (lib.last m4) <= 32
+    else
+      isIpv6Cidr s;
   rp = srv.reverseProxy or { };
   proxyEntries = (rp.trustedHTTPProxies or [ ]) ++ (rp.trustedPeers or [ ]);
   badCidrs = lib.filter (s: !(isCidr s)) proxyEntries;

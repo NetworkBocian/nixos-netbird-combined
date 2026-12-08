@@ -62,7 +62,7 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 
 ## Status
 
-- Tested on NixOS 26.11 (NetBird 0.82.0): 56 evaluation checks, the render
+- Tested on NixOS 26.11 (NetBird 0.82.0): 59 evaluation checks, the render
   script, the generated Caddy configurations and three VM tests (server with
   two clients, 13 subtests; Caddy on a proxy host with a client, 10; local
   PostgreSQL, 6). The module without the new options (reverse proxy,
@@ -105,9 +105,13 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 ```nix
 { ... }:
 let
-  # pin a commit; replace <commit> with a real one
-  netbirdCombined = builtins.fetchTarball
-    "https://github.com/NetworkBocian/nixos-netbird-combined/archive/<commit>.tar.gz";
+  # pin a commit and its hash; replace <commit> and <hash>. Get the hash with
+  #   nix-prefetch-url --unpack https://github.com/NetworkBocian/nixos-netbird-combined/archive/<commit>.tar.gz
+  # With the hash Nix checks the download and does not fetch it again.
+  netbirdCombined = builtins.fetchTarball {
+    url = "https://github.com/NetworkBocian/nixos-netbird-combined/archive/<commit>.tar.gz";
+    sha256 = "<hash>";
+  };
 in
 {
   imports = [ "${netbirdCombined}/modules/combined.nix" ];
@@ -249,7 +253,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 bash tests/run.sh            # all checks with a summary (needs flakes; VM tests need KVM)
 nix flake check              # the same without the summary and the format check
 
-nix-build tests -A eval      # without flakes: evaluation checks (56 cases, incl. both examples)
+nix-build tests -A eval      # without flakes: evaluation checks (59 cases, incl. both examples)
 nix-build tests -A render    # render script, seconds, no VM
 nix-build tests -A caddy     # generated Caddy configurations (caddy adapt)
 nix-build tests -A vm        # server and two clients, needs KVM
