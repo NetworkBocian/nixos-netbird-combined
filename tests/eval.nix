@@ -336,11 +336,43 @@ let
         ]
       && lib.elem "postgresql-setup.service" c.systemd.services.netbird-server.requires
       && lib.hasInfix ''ALTER DATABASE "netbird-server-auth" OWNER TO "netbird-server"'' c.systemd.services.postgresql-setup.postStart;
+    # database names go into SQL and DSNs: plain identifiers only
+    dbNameWithQuoteRejected =
+      !(builtins.tryEval (
+        builtins.deepSeq
+          (evalWith (lib.recursiveUpdate withDb { database.names.auth = "x\" OWNER TO postgres; --"; }))
+          .config.services.postgresql.ensureDatabases
+          true
+      )).success;
+    dbNameWithSpaceRejected =
+      !(builtins.tryEval (
+        builtins.deepSeq
+          (evalWith (lib.recursiveUpdate withDb { database.names.store = "netbird password=x"; }))
+          .config.services.netbird.combined.settings.server.store.dsn
+          true
+      )).success;
+    dbNameCustomAccepted =
+      lib.elem "nb_events"
+        (evalWith (lib.recursiveUpdate withDb { database.names.activity = "nb_events"; }))
+        .config.services.postgresql.ensureDatabases;
     createLocallyNoAssertions = failedAssertions withDb == [ ];
     createLocallyWithSqliteFails = failsWith "createLocally needs" (
       lib.recursiveUpdate withDb { settings.server.store.engine = "sqlite"; }
     );
     dynamicUserWithoutDatabase = (serviceOf base).DynamicUser;
+
+    # proxyAddresses/openFirewall without the NixOS firewall protect nothing
+    firewallDisabledWarns =
+      let
+        c = (evalSystem { networking.firewall.enable = false; } withProxy).config;
+      in
+      lib.any (lib.hasInfix "which is disabled (networking.firewall.enable = false)") c.warnings;
+    firewallDisabledWithoutFirewallOptionsQuiet =
+      let
+        c = (evalSystem { networking.firewall.enable = false; } base).config;
+      in
+      !(lib.any (lib.hasInfix "which is disabled (networking.firewall.enable = false)") c.warnings);
+    noFirewallWarningByDefault = !(hasWarning "which is disabled" withProxy);
 
     defaultRouteWarns = hasWarning "trusts X-Forwarded-For from every client" (
       lib.recursiveUpdate base { settings.server.reverseProxy.trustedPeers = [ "0.0.0.0/0" ]; }

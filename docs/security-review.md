@@ -44,6 +44,9 @@ VM tests `vm`, `vm-proxy` and `vm-postgres` (subtest names in quotes).
 | port 8080 (plain HTTP, gRPC) reachable from everywhere | closed by default; `proxyAddresses` opens it for the proxy only (iptables or nftables) | eval: `proxyAddressesIptables`, `proxyAddressesNftables`; vm-proxy: "port 8080 is open for the proxy only" |
 | clickjacking, MIME sniffing, downgrade to HTTP | security headers in the Caddy part (HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), `Server` header removed | vm-proxy: "dashboard and security headers" |
 | metrics and the legacy gRPC port reachable | not opened in the firewall | vm: "metrics endpoint", "ports and firewall" |
+| the NixOS firewall is disabled, so `openFirewall` and `proxyAddresses` protect nothing | warning at evaluation | eval: `firewallDisabledWarns`, `firewallDisabledWithoutFirewallOptionsQuiet` |
+| a client forges `X-Forwarded-For` through the proxy | Caddy replaces it with the client's address (no trusted proxies in front of Caddy) | vm-proxy: "a forged X-Forwarded-For from the client does not reach the server" |
+| login and API over plain HTTP | Caddy redirects HTTP to HTTPS | vm-proxy: "plain HTTP is redirected to HTTPS" |
 
 ### Service and host (Elevation of privilege, Tampering)
 
@@ -52,6 +55,7 @@ VM tests `vm`, `vm-proxy` and `vm-postgres` (subtest names in quotes).
 | a compromised netbird-server takes over the host | `DynamicUser` (static user only with a local PostgreSQL), no capabilities, own user namespace, system call filter, read-only system | vm: "server starts hardened" (`systemd-analyze security` ≤ 2.0) |
 | the admin command runs with more rights than the service | runs in a transient unit with the same user and the same sandboxing; root only | vm: "admin command (netbird-server-admin)" |
 | another local user reads or changes the database | SQLite in a 0700 state directory; PostgreSQL with peer authentication, databases owned by the service user, no password | vm-postgres: "databases belong to the service user" |
+| a database name breaks out of the SQL statement or the DSN (`database.names.*` end up in `ALTER DATABASE "<name>"` and in `dbname=<name>`) | the option type allows plain identifiers only (letters, digits, `_`, `-`) | eval: `dbNameWithQuoteRejected`, `dbNameWithSpaceRejected`, `dbNameCustomAccepted` |
 
 ### Personal data (LINDDUN)
 

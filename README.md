@@ -62,9 +62,9 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 
 ## Status
 
-- Tested on NixOS 26.11 (NetBird 0.82.0): 59 evaluation checks, the render
+- Tested on NixOS 26.11 (NetBird 0.82.0): 65 evaluation checks, the render
   script, the generated Caddy configurations and three VM tests (server with
-  two clients, 13 subtests; Caddy on a proxy host with a client, 10; local
+  two clients, 13 subtests; Caddy on a proxy host with a client, 12; local
   PostgreSQL, 6). The module without the new options (reverse proxy,
   PostgreSQL, `setupPat`) was also tested against nixpkgs master `2f1f930b`
   (NetBird 0.83.2).
@@ -253,7 +253,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 bash tests/run.sh            # all checks with a summary (needs flakes; VM tests need KVM)
 nix flake check              # the same without the summary and the format check
 
-nix-build tests -A eval      # without flakes: evaluation checks (59 cases, incl. both examples)
+nix-build tests -A eval      # without flakes: evaluation checks (65 cases, incl. both examples)
 nix-build tests -A render    # render script, seconds, no VM
 nix-build tests -A caddy     # generated Caddy configurations (caddy adapt)
 nix-build tests -A vm        # server and two clients, needs KVM
@@ -270,7 +270,9 @@ nixpkgs.
   store key stops the service instead of being replaced.
 - `vm-proxy` puts Caddy on a separate host with a test CA and checks that a
   client joins through it, that `/api/setup` is blocked, the security headers,
-  the dashboard, and that port 8080 is reachable from the proxy only.
+  the dashboard, the redirect from HTTP to HTTPS, that a forged
+  `X-Forwarded-For` does not reach the server, and that port 8080 is reachable
+  from the proxy only.
 - `vm-postgres` checks the databases, their owner, that no SQLite files are
   used and that the data survives a restart.
 

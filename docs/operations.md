@@ -72,6 +72,23 @@ NetBird is updated with your nixpkgs (channel or flake input).
 Release notes of NetBird list configuration changes of the combined server;
 check them before larger version jumps.
 
+### Rolling back
+
+netbird-server migrates its database schema at start when a new version needs
+it. A NixOS rollback (`nixos-rebuild switch --rollback` or an older boot entry)
+brings back the old program, **not the old database**. An older version may
+then fail to start or misread data written by the newer one.
+
+To go back to an older version safely:
+
+1. Stop the service: `systemctl stop netbird-server`
+2. Roll back NixOS.
+3. Restore the backup taken **before** the update (see [Restore](#restore)),
+   with the same store key.
+4. Start the service and check the log.
+
+Changes made in the dashboard between the update and the rollback are lost.
+
 ## Refreshing the GeoLite databases
 
 With `settings.server.disableGeoliteUpdate = true` (the module's default),
@@ -98,6 +115,11 @@ If the service does not come back, move the old files back and restart.
 | `server.authSecret` | yes | peers fetch new relay credentials |
 | `server.auth.sessionCookieEncryptionKey` | yes | everyone is logged out of the dashboard; use it to end all sessions at once |
 | `server.store.encryptionKey` | **no** | NetBird 0.82 has no re-encryption; a new key makes the encrypted fields unreadable |
+
+The configuration is rendered from the secret files at every start, so a
+changed secret takes effect only after `systemctl restart netbird-server`.
+With sops-nix, let it restart the service for you:
+`sops.secrets."netbird/auth-secret".restartUnits = [ "netbird-server.service" ];`
 
 ## External identity provider
 

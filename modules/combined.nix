@@ -210,6 +210,10 @@ let
     ''
   );
 
+  # Database names end up in SQL (ALTER DATABASE "<name>") and in DSNs
+  # (key=value, space separated): allow plain identifiers only
+  dbName = types.strMatching "[a-zA-Z_][a-zA-Z0-9_-]{0,62}";
+
   # Local PostgreSQL (database.createLocally): a static user, because peer
   # authentication needs a role name that matches a stable system user.
   db = cfg.database;
@@ -727,17 +731,17 @@ in
       };
       names = {
         store = mkOption {
-          type = types.str;
+          type = dbName;
           default = dbUser;
           description = "Database of the main store (owned by the service).";
         };
         activity = mkOption {
-          type = types.str;
+          type = dbName;
           default = "${dbUser}-events";
           description = "Database of the activity events.";
         };
         auth = mkOption {
-          type = types.str;
+          type = dbName;
           default = "${dbUser}-auth";
           description = "Database of the embedded identity provider.";
         };
@@ -885,7 +889,14 @@ in
       ];
 
       warnings =
-        lib.optional ((rp.trustedPeers or [ ]) == [ ]) ''
+        lib.optional (!config.networking.firewall.enable && (cfg.openFirewall || cfg.proxyAddresses != [ ]))
+          ''
+            services.netbird.combined: openFirewall and proxyAddresses only add rules to the NixOS firewall,
+            which is disabled (networking.firewall.enable = false). Port 8080 (plain HTTP and gRPC) is then
+            reachable from every address that can route to this host. Enable the firewall or restrict the
+            port elsewhere.
+          ''
+        ++ lib.optional ((rp.trustedPeers or [ ]) == [ ]) ''
           services.netbird.combined: settings.server.reverseProxy.trustedPeers is empty, so netbird-server
           trusts X-Forwarded-For from every client (0.0.0.0/0). Set it to the address of your reverse proxy.
         ''

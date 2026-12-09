@@ -79,6 +79,8 @@ in
           };
           environment.NB_DISABLE_GEOLOCATION = "true"; # no internet in the VM
         };
+        # tcpdump: shows which X-Forwarded-For the proxy sends upstream
+        environment.systemPackages = [ pkgs.tcpdump ];
         virtualisation.memorySize = 1536;
       };
 
@@ -197,6 +199,35 @@ in
       with subtest("API through the proxy with the token"):
           users = json.loads(client.succeed(f"curl -sf {url}/api/users {auth}"))
           assert any(u["email"] == "admin@netbird.test" for u in users), users
+
+      with subtest("plain HTTP is redirected to HTTPS"):
+          out = client.succeed(
+              "curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://${domain}/"
+          ).strip()
+          print(out)
+          code, target = out.split(" ", 1)
+          assert code in ("301", "302", "307", "308"), out
+          assert target.startswith("https://${domain}"), out
+
+      with subtest("a forged X-Forwarded-For from the client does not reach the server"):
+          # capture the plain HTTP requests from Caddy to port 8080
+          server.succeed(
+              "(timeout 30 tcpdump -l -n -i any -A -s0 'tcp dst port 8080' > /tmp/upstream.txt 2>/dev/null &);"
+              " sleep 2"
+          )
+          client.succeed(
+              f"curl -sf -o /dev/null {url}/api/users {auth} -H 'X-Forwarded-For: 203.0.113.7'"
+          )
+          server.succeed("sleep 2; pkill -INT tcpdump || true; sleep 1")
+          xff = [
+              line.strip().lower()
+              for line in server.succeed("cat /tmp/upstream.txt").splitlines()
+              if "x-forwarded-for:" in line.lower()
+          ]
+          print(xff)
+          assert xff, "no X-Forwarded-For seen upstream"
+          assert all("203.0.113.7" not in x for x in xff), xff
+          assert any(client_ip in x for x in xff), xff
 
       with subtest("client joins through the proxy (gRPC over h2c)"):
           client.wait_for_unit("netbird-wt0.service")
