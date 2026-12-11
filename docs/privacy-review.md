@@ -31,7 +31,7 @@ the operator; this document is meant as the technical basis for them.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 400, "htmlLabels": true}}}%%
-flowchart LR
+flowchart TB
     subgraph internet["Internet / LAN (untrusted)"]
         E1(["E1 NetBird client<br/>(user device)"])
         E2(["E2 browser<br/>(dashboard user)"])
@@ -120,22 +120,120 @@ Status: **fixed** (by the module, with a test), **documented** (the module
 cannot change it; the administrator decides), **upstream** (behavior of
 NetBird), **accepted** (inherent to how NetBird works).
 
-| ID | Type | Element | Threat | Measure | Status |
-|---|---|---|---|---|---|
-| T01 | L, D | DS2, DF4 | the connection address of each peer, with country and city from GeoLite and the last-seen time, gives a rough location history of the person using it | `NB_DISABLE_GEOLOCATION=true` (in `environment`) turns the GeoLite lookup off; the address itself is still stored. Not the default: location-based posture checks need it | documented, upstream |
-| T02 | I | DS2 | clients report host name, serial number and local network addresses; the serial number identifies a device | collected by the client for posture checks; not configurable on the server (*unverified* whether a client option exists) | upstream |
-| T03 | Nr, D | DS2 events | the activity log records every user action and keeps it forever; in an employment context this is also a monitoring tool | no retention setting in 0.82; decide who may read it (dashboard roles) and inform users | documented, upstream |
-| T04 | U, Nc | DS2 events | after a user is deleted, e-mail and name stay (encrypted) in the activity store so old events stay readable; erasure is incomplete | none in the module; to erase completely, the events of that user would have to be removed by hand (*unverified* procedure) | upstream |
-| T05 | DD | DF9, E5 | usage statistics with an installation ID go to NetBird every 12 hours; the receiver also sees the server's address | off by default in the module (`disableAnonymousMetrics = true`) | **fixed** (eval: `anonymousMetricsOffByDefault`) |
-| T06 | L, D, DD | DS1 | the Caddy access log records address, path and user agent of every request, so presence and activity of a person can be followed | the API token is not logged (vm-proxy); set a retention (`roll_keep_for`) or mask addresses in the log format | documented (option planned, see ROADMAP) |
-| T07 | L, D | DF1, DF3, relay | STUN, signal and relay see which peers talk to each other, when and how much (not the content) | inherent; self-hosting keeps this metadata on your own server | accepted |
-| T08 | DD | DS3 | debug logging prints the start of `NB_*` secrets; info-level lines may contain peer addresses (*unverified*) | warning at evaluation for debug level; no secrets in the journal (vm); set journald retention | fixed (secrets), documented |
-| T09 | DD, Nc | DS4 | backups contain all of DS2; together with the store key everything is readable | encrypt the backup repository, restrict access, align backup retention with the retention of the live data | documented |
-| T10 | I, DD | DF8 | the IdP may send more claims than needed (e.g. all groups, phone number) | in the IdP, send only `openid`, `email`, `profile` and the groups needed; disable "full scope" (Keycloak) | documented (operations.md) |
-| T11 | DD | DS2 | peer metadata, addresses and the activity log are not encrypted at rest | database files only readable by the service (0700, peer authentication); disk encryption is the operator's choice | documented |
-| T12 | Nr | DS3 | admin commands are attributed to the person who ran them | intended (accountability); only the subcommand is logged, no values (vm) | accepted |
-| T13 | U | E1, E2 | users do not know that serial number, location and activity are recorded | tell them; sections 2 and 4 of this document can serve as the basis of a privacy notice | documented |
-| T14 | Nc | all | records of processing (GDPR Art. 30), retention periods, possibly a DPIA (Art. 35) for many users or employees | the operator's task; section 2 is the data inventory for it | documented |
+| ID | Type | Element | In short | Status |
+|---|---|---|---|---|
+| [T01](#t01) | L, D | DS2, DF4 | location history from connection address and GeoLite | documented, upstream |
+| [T02](#t02) | I | DS2 | device serial number and host name | upstream |
+| [T03](#t03) | Nr, D | DS2 events | activity log without expiry | documented, upstream |
+| [T04](#t04) | U, Nc | DS2 events | incomplete erasure of deleted users | upstream |
+| [T05](#t05) | DD | DF9, E5 | usage statistics to NetBird | **fixed** (eval: `anonymousMetricsOffByDefault`) |
+| [T06](#t06) | L, D, DD | DS1 | Caddy access log | documented (option planned, see ROADMAP) |
+| [T07](#t07) | L, D | DF1, DF3, relay | metadata at STUN, signal and relay | accepted |
+| [T08](#t08) | DD | DS3 | secrets and addresses in the journal | fixed (secrets), documented |
+| [T09](#t09) | DD, Nc | DS4 | backups contain everything | documented |
+| [T10](#t10) | I, DD | DF8 | too many claims from the IdP | documented (operations.md) |
+| [T11](#t11) | DD | DS2 | no encryption at rest for peer data | documented |
+| [T12](#t12) | Nr | DS3 | admin commands attributable | accepted |
+| [T13](#t13) | U | E1, E2 | users unaware of the collection | documented |
+| [T14](#t14) | Nc | all | operator duties under the GDPR | documented |
+
+### T01
+
+**Type:** L, D · **Element:** DS2, DF4 · **Status:** documented, upstream
+
+- **Threat:** The connection address of each peer, with country and city from GeoLite and the last-seen time, gives a rough location history of the person using it.
+- **Measure:** `NB_DISABLE_GEOLOCATION=true` (in `environment`) turns the GeoLite lookup off; the address itself is still stored. Not the default: location-based posture checks need it.
+
+### T02
+
+**Type:** I · **Element:** DS2 · **Status:** upstream
+
+- **Threat:** Clients report host name, serial number and local network addresses; the serial number identifies a device.
+- **Measure:** Collected by the client for posture checks; not configurable on the server (*unverified* whether a client option exists).
+
+### T03
+
+**Type:** Nr, D · **Element:** DS2 events · **Status:** documented, upstream
+
+- **Threat:** The activity log records every user action and keeps it forever; in an employment context this is also a monitoring tool.
+- **Measure:** No retention setting in 0.82; decide who may read it (dashboard roles) and inform users.
+
+### T04
+
+**Type:** U, Nc · **Element:** DS2 events · **Status:** upstream
+
+- **Threat:** After a user is deleted, e-mail and name stay (encrypted) in the activity store so old events stay readable; erasure is incomplete.
+- **Measure:** None in the module; to erase completely, the events of that user would have to be removed by hand (*unverified* procedure).
+
+### T05
+
+**Type:** DD · **Element:** DF9, E5 · **Status:** **fixed** (eval: `anonymousMetricsOffByDefault`)
+
+- **Threat:** Usage statistics with an installation ID go to NetBird every 12 hours; the receiver also sees the server's address.
+- **Measure:** Off by default in the module (`disableAnonymousMetrics = true`).
+
+### T06
+
+**Type:** L, D, DD · **Element:** DS1 · **Status:** documented (option planned, see ROADMAP)
+
+- **Threat:** The Caddy access log records address, path and user agent of every request, so presence and activity of a person can be followed.
+- **Measure:** The API token is not logged (vm-proxy); set a retention (`roll_keep_for`) or mask addresses in the log format.
+
+### T07
+
+**Type:** L, D · **Element:** DF1, DF3, relay · **Status:** accepted
+
+- **Threat:** STUN, signal and relay see which peers talk to each other, when and how much (not the content).
+- **Measure:** Inherent; self-hosting keeps this metadata on your own server.
+
+### T08
+
+**Type:** DD · **Element:** DS3 · **Status:** fixed (secrets), documented
+
+- **Threat:** Debug logging prints the start of `NB_*` secrets; info-level lines may contain peer addresses (*unverified*).
+- **Measure:** Warning at evaluation for debug level; no secrets in the journal (vm); set journald retention.
+
+### T09
+
+**Type:** DD, Nc · **Element:** DS4 · **Status:** documented
+
+- **Threat:** Backups contain all of DS2; together with the store key everything is readable.
+- **Measure:** Encrypt the backup repository, restrict access, align backup retention with the retention of the live data.
+
+### T10
+
+**Type:** I, DD · **Element:** DF8 · **Status:** documented (operations.md)
+
+- **Threat:** The IdP may send more claims than needed (e.g. all groups, phone number).
+- **Measure:** In the IdP, send only `openid`, `email`, `profile` and the groups needed; disable "full scope" (Keycloak).
+
+### T11
+
+**Type:** DD · **Element:** DS2 · **Status:** documented
+
+- **Threat:** Peer metadata, addresses and the activity log are not encrypted at rest.
+- **Measure:** Database files only readable by the service (0700, peer authentication); disk encryption is the operator's choice.
+
+### T12
+
+**Type:** Nr · **Element:** DS3 · **Status:** accepted
+
+- **Threat:** Admin commands are attributed to the person who ran them.
+- **Measure:** Intended (accountability); only the subcommand is logged, no values (vm).
+
+### T13
+
+**Type:** U · **Element:** E1, E2 · **Status:** documented
+
+- **Threat:** Users do not know that serial number, location and activity are recorded.
+- **Measure:** Tell them; sections 2 and 4 of this document can serve as the basis of a privacy notice.
+
+### T14
+
+**Type:** Nc · **Element:** all · **Status:** documented
+
+- **Threat:** Records of processing (GDPR Art. 30), retention periods, possibly a DPIA (Art. 35) for many users or employees.
+- **Measure:** The operator's task; section 2 is the data inventory for it.
 
 ## 5. Result
 
