@@ -1,7 +1,9 @@
 # Test of the render script without a VM (seconds).
 # Checks: the owner password must be a bcrypt hash; secrets end up in the
 # rendered configuration; trailing newlines are stripped; empty secrets and a
-# store key that is not 32 bytes are refused; special characters in secrets
+# store key that is not exactly base64 of 32 bytes (spaces, trailing garbage,
+# missing padding) are refused, and so is an
+# owner password hash with trailing spaces; special characters in secrets
 # arrive unchanged (no injection).
 # Run: nix-build tests -A render
 # License: MIT
@@ -62,6 +64,7 @@ pkgs.runCommand "netbird-combined-render-test" { nativeBuildInputs = [ pkgs.jq ]
     grep -qF "$2" "$1.err"
     test ! -e "$1.json"
     test ! -e "$1.json.tmp"
+    echo "ok: $1 refused ($2)"
   }
 
   setup good
@@ -71,6 +74,7 @@ pkgs.runCommand "netbird-combined-render-test" { nativeBuildInputs = [ pkgs.jq ]
   test "$(jq -r .server.store.encryptionKey good.json)" = "$key32"
   test "$(jq -r .server.disableGeoliteUpdate good.json)" = true
   test "$(stat -c %a good.json)" = 600
+  echo "ok: good accepted"
 
   setup bad; printf 'plaintext-password\n' > bad/nb-server-auth-owner-password
   refused bad 'must be a single bcrypt hash'
@@ -93,6 +97,23 @@ pkgs.runCommand "netbird-combined-render-test" { nativeBuildInputs = [ pkgs.jq ]
   test "$(jq -r .server.authSecret crlf.json)" = relay-secret
   test "$(jq -r .server.store.encryptionKey crlf.json)" = "$key32"
   test "$(jq -r .server.auth.owner.password crlf.json)" = "$hash"
+  echo "ok: crlf accepted, line endings stripped"
+
+  # owner password with a trailing space: refused, it would reach Dex as is
+  setup trailing; printf '%s \n' "$hash" > trailing/nb-server-auth-owner-password
+  refused trailing 'must be a single bcrypt hash'
+
+  # store key with a space inside: refused here, not only later by netbird-server
+  setup keyspace; printf '%s %s\n' "''${key32:0:20}" "''${key32:20}" > keyspace/nb-server-store-encryptionKey
+  refused keyspace 'without spaces'
+
+  # store key that `base64 -d` would partly accept: trailing garbage (decodes
+  # the first 32 bytes, then fails) and missing padding; base64.StdEncoding in
+  # netbird-server rejects both
+  setup keygarbage; printf '%s!!!!\n' "$key32" > keygarbage/nb-server-store-encryptionKey
+  refused keygarbage 'exactly 32 bytes'
+  setup keynopad; printf '%s\n' "''${key32%=}" > keynopad/nb-server-store-encryptionKey
+  refused keynopad 'exactly 32 bytes'
 
   # owner password: a hash followed by more lines is refused
   setup twolines; printf '%s\nsecond-line\n' "$hash" > twolines/nb-server-auth-owner-password
@@ -104,6 +125,7 @@ pkgs.runCommand "netbird-combined-render-test" { nativeBuildInputs = [ pkgs.jq ]
   ${renderScript} special special.json
   test "$(jq -r .server.authSecret special.json)" = "$(printf '%s\nline2' 'q"b\\s$(id)`x`'"'"'}{"x":1}')"
   test "$(jq '.server | has("x")' special.json)" = false
+  echo "ok: special accepted, characters unchanged"
 
   echo "render-test: all checks passed" | tee $out
 ''

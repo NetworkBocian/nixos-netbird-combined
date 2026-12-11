@@ -123,9 +123,11 @@ written to the world-readable Nix store. Use
 [](#opt-services.netbird.combined.secretFiles) instead. Its files are passed with
 `LoadCredential=` and merged into the configuration in `/run/netbird-server`
 before every start. NetBird 0.82 reads `server.authSecret` and
-`server.store.encryptionKey` only from the configuration file; since 0.83 they can
-also come from [](#opt-services.netbird.combined.environmentFile)
-(`NB_AUTH_SECRET`, `NB_STORE_ENCRYPTION_KEY`).
+`server.store.encryptionKey` only from the configuration file; since 0.83
+`server.authSecret` can also come from
+[](#opt-services.netbird.combined.environmentFile) (`NB_AUTH_SECRET`). The store
+key always comes from `secretFiles`, because only there it is checked before
+every start.
 
 The secrets can be created with `openssl rand -base64 32` (one value per file)
 and deployed with a secret manager such as

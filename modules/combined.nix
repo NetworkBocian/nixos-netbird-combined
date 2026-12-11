@@ -80,23 +80,29 @@ let
       ${lib.getExe pkgs.gnugrep} -q '[^[:space:]]' "$1/${s.name}" \
         || fail "secret file for ${s.path} is empty"
     '') secretList}
+    # value exactly as it is rendered below: trailing line endings (LF, CRLF)
+    # removed, nothing else, so the checks see what netbird-server will see
+    value() {
+      ${lib.getExe pkgs.jq} -Rrs 'sub("[\r\n]+$"; "")' "$1"
+    }
     ${lib.optionalString (storeKeySecret != null) ''
-      # Store key: base64 of exactly 32 bytes (AES-256, util/crypt/crypt.go)
-      # all whitespace removed, so a Windows line ending (CRLF) does not matter
-      key_bytes=$(${pkgs.coreutils}/bin/tr -d '[:space:]' < "$1/${storeKeySecret.name}" \
-        | ${pkgs.coreutils}/bin/base64 -d 2>/dev/null | ${pkgs.coreutils}/bin/wc -c || true)
-      [ "$key_bytes" = 32 ] \
-        || fail "server.store.encryptionKey must be base64 of exactly 32 bytes (openssl rand -base64 32)"
+      # Store key: standard base64 of exactly 32 bytes (AES-256,
+      # util/crypt/crypt.go decodes it with base64.StdEncoding). That is
+      # exactly 43 characters of the base64 alphabet and one "=", nothing else:
+      # stricter than `base64 -d`, which accepts missing padding and decodes
+      # the start of a value with trailing garbage.
+      key=$(value "$1/${storeKeySecret.name}")
+      if ! [[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+        fail "server.store.encryptionKey must be base64 of exactly 32 bytes, without spaces (openssl rand -base64 32)"
+      fi
     ''}
     ${lib.optionalString (ownerPasswordSecret != null) ''
-      # exactly one non-empty line, and that line a bcrypt hash (grep alone
-      # would accept a hash followed by further lines)
-      f="$1/${ownerPasswordSecret.name}"
-      lines=$(${lib.getExe pkgs.gnugrep} -c '[^[:space:]]' "$f" || true)
-      if [ "$lines" != 1 ] \
-        || ! ${lib.getExe pkgs.gnugrep} -qE '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}[[:space:]]*$' "$f"; then
-        echo "netbird-server: server.auth.owner.password must be a single bcrypt hash (htpasswd -nBC 12 \"\" | cut -d: -f2 asks for the password), not plaintext" >&2
-        exit 1
+      # a single bcrypt hash, nothing before or after it (no further lines,
+      # no trailing spaces)
+      pw=$(value "$1/${ownerPasswordSecret.name}")
+      bcrypt='^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
+      if ! [[ "$pw" =~ $bcrypt ]]; then
+        fail "server.auth.owner.password must be a single bcrypt hash (htpasswd -nBC 12 \"\" | cut -d: -f2 asks for the password), not plaintext"
       fi
     ''}
     ${lib.getExe pkgs.jq} \
@@ -132,7 +138,12 @@ let
     ]
   ];
   # A DSN is only rejected if it contains a password (socket/peer auth is fine)
-  dsnHasPassword = d: lib.hasInfix "password=" d || builtins.match ".*://[^/@]*:[^/@]*@.*" d != null;
+  # (key/value form also with spaces around "=", which libpq and pgx accept)
+  dsnHasPassword =
+    d:
+    builtins.match "(.*[[:space:]])?password[[:space:]]*=.*" d != null
+    || lib.hasInfix "password=" d
+    || builtins.match ".*://[^/@]*:[^/@]*@.*" d != null;
   storeSections = [
     "store"
     "activityStore"
@@ -659,7 +670,7 @@ in
         otherwise.
 
         The service also refuses to start if a secret file is empty or the
-        store key does not decode to 32 bytes, instead of letting
+        store key is not base64 of exactly 32 bytes, instead of letting
         netbird-server silently generate a new store key.
       '';
     };
@@ -671,8 +682,10 @@ in
       description = ''
         Environment file for the service, e.g. for
         `NB_IDP_SESSION_COOKIE_ENCRYPTION_KEY`. Since NetBird 0.83 also
-        `NB_AUTH_SECRET` and `NB_STORE_ENCRYPTION_KEY` are read from the
-        environment.
+        `NB_AUTH_SECRET` is read from the environment. The store key must still
+        be set in [](#opt-services.netbird.combined.secretFiles), where it is
+        checked before every start; a `NB_STORE_ENCRYPTION_KEY` here would
+        override it without that check.
       '';
     };
 
@@ -690,12 +703,13 @@ in
       default = false;
       description = ''
         Open the ports clients need. With
-        [](#opt-services.netbird.combined.caddy.enable): 80 and 443 (TCP) and
-        the STUN ports (UDP); port 8080 stays closed. Without Caddy: the main
-        listen port (TCP) and the STUN ports; with
-        [](#opt-services.netbird.combined.proxyAddresses) set, the main port
-        only for those addresses, otherwise for everyone (warning). The legacy
-        port 33073 and the metrics port stay closed.
+        [](#opt-services.netbird.combined.caddy.enable): 80 and 443 (TCP),
+        also on a proxy host that does not run the server; port 8080 stays
+        closed. Where the server runs: the STUN ports (UDP), and without Caddy
+        the main listen port (TCP), with
+        [](#opt-services.netbird.combined.proxyAddresses) set only for those
+        addresses, otherwise for everyone (warning). The legacy port 33073
+        and the metrics port stay closed.
       '';
     };
 
@@ -841,8 +855,8 @@ in
           message = "services.netbird.combined: set `domain` or `settings.server.auth.issuer`.";
         }
         {
-          assertion = listenPort != null;
-          message = "services.netbird.combined: `settings.server.listenAddress` must end in `:<port>`.";
+          assertion = listenPort != null && listenPort >= 1 && listenPort <= 65535;
+          message = "services.netbird.combined: `settings.server.listenAddress` must end in `:<port>` with a port from 1 to 65535.";
         }
         {
           assertion =
@@ -855,13 +869,17 @@ in
           '';
         }
         {
-          assertion =
-            hasSecret "server.store.encryptionKey"
-            || (lib.versionAtLeast cfg.package.version "0.83" && cfg.environmentFile != null);
+          # always required, also with NetBird >= 0.83: the module can only
+          # check a key it renders itself; a NB_STORE_ENCRYPTION_KEY missing
+          # from environmentFile would make netbird-server generate a new key
+          # (EnsureEncryptionKey) and encrypted data unreadable
+          assertion = hasSecret "server.store.encryptionKey";
           message = ''
             services.netbird.combined: set `secretFiles."server.store.encryptionKey"`
             (base64 of 32 bytes). Without it a new key is generated at every start and
-            encrypted data becomes unreadable.
+            encrypted data becomes unreadable. This is also required with NetBird >= 0.83,
+            where NB_STORE_ENCRYPTION_KEY could come from environmentFile: the module can
+            only check a key from secretFiles.
           '';
         }
         {
@@ -997,16 +1015,12 @@ in
 
       networking.firewall = lib.mkMerge [
         (lib.mkIf cfg.openFirewall {
-          # with Caddy on this host, clients use 80/443 and port 8080 stays
-          # closed; otherwise 8080 for everyone unless proxyAddresses limits it
-          allowedTCPPorts =
-            if cad.enable then
-              [
-                80
-                443
-              ]
-            else
-              lib.optional (listenPort != null && cfg.proxyAddresses == [ ]) listenPort;
+          # with Caddy on this host, clients use 80/443 (opened in the Caddy
+          # part below) and port 8080 stays closed; otherwise 8080 for
+          # everyone unless proxyAddresses limits it
+          allowedTCPPorts = lib.optional (
+            !cad.enable && listenPort != null && cfg.proxyAddresses == [ ]
+          ) listenPort;
           allowedUDPPorts = srv.stunPorts;
         })
         (lib.mkIf (cfg.proxyAddresses != [ ] && listenPort != null) {
@@ -1068,6 +1082,12 @@ in
           assertion = !cad.dashboard || cfg.domain != null;
           message = "services.netbird.combined.caddy.dashboard needs `domain` (for the dashboard's OIDC settings).";
         }
+      ];
+
+      # 80/443 for Caddy, also on a proxy host without the server
+      networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [
+        80
+        443
       ];
 
       services.caddy = {

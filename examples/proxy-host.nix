@@ -21,10 +21,6 @@
       enable = true;
       backend = "10.0.0.3:8080";
     };
+    openFirewall = true; # 80/443 for Caddy
   };
-
-  networking.firewall.allowedTCPPorts = [
-    80
-    443
-  ];
 }

@@ -64,6 +64,10 @@ for c in "${checks[@]}"; do
         extra=", $n subtests passed"
       fi
       ;;
+    render)
+      n=$(grep -cE 'ok: [a-z]+ (accepted|refused)' "$log")
+      if [ "$n" -eq 0 ] && [ "$rc" -eq 0 ]; then extra=", cached"; else extra=", $n cases"; fi
+      ;;
   esac
 
   if [ "$rc" -eq 0 ]; then

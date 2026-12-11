@@ -137,6 +137,24 @@ let
         };
       }
     );
+    dsnWithSpacedPassword = failsWith "server.store.dsn" (
+      lib.recursiveUpdate base {
+        settings.server.store = {
+          engine = "postgres";
+          dsn = "host=db user=nb password = secret dbname=nb";
+        };
+      }
+    );
+    # a database named like the keyword is not a password
+    dsnWithoutPasswordAllowed =
+      failedAssertions (
+        lib.recursiveUpdate base {
+          settings.server.store = {
+            engine = "postgres";
+            dsn = "host=/run/postgresql user=nb dbname=nopassword sslmode=disable";
+          };
+        }
+      ) == [ ];
     cidrWithoutMask = failsWith "must be CIDRs" (
       lib.recursiveUpdate base { settings.server.reverseProxy.trustedPeers = [ "10.0.0.1" ]; }
     );
@@ -194,6 +212,22 @@ let
     );
     listenWithoutPort = failsWith "must end in" (
       lib.recursiveUpdate base { settings.server.listenAddress = "0.0.0.0"; }
+    );
+    listenPortZero = failsWith "from 1 to 65535" (
+      lib.recursiveUpdate base { settings.server.listenAddress = ":0"; }
+    );
+    listenPortTooHigh = failsWith "from 1 to 65535" (
+      lib.recursiveUpdate base { settings.server.listenAddress = ":65536"; }
+    );
+    # the store key is required in secretFiles even when environmentFile is set
+    storeKeyNotFromEnvironment = failsWith "only check a key from secretFiles" (
+      base
+      // {
+        environmentFile = "/run/secrets/netbird.env";
+        secretFiles = {
+          "server.authSecret" = "/run/secrets/auth";
+        };
+      }
     );
 
     # security review (2026-12-06)
@@ -315,6 +349,16 @@ let
       && lib.elem 443 fw.allowedTCPPorts
       && lib.elem 80 fw.allowedTCPPorts
       && lib.elem 3478 fw.allowedUDPPorts;
+    # proxy host without the server (examples/proxy-host.nix): openFirewall
+    # opens 80/443 there, no STUN and no 8080
+    openFirewallOnProxyHost =
+      let
+        fw = proxyExample.config.networking.firewall;
+      in
+      lib.elem 80 fw.allowedTCPPorts
+      && lib.elem 443 fw.allowedTCPPorts
+      && !(lib.elem 8080 fw.allowedTCPPorts)
+      && fw.allowedUDPPorts == [ ];
     openFirewallWithoutProxyWarns = hasWarning "bypassing any reverse proxy" (
       base // { openFirewall = true; }
     );

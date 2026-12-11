@@ -70,7 +70,7 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 
 ## Status
 
-- Tested on NixOS 26.11 (NetBird 0.82.0): 71 evaluation checks, the render
+- Tested on NixOS 26.11 (NetBird 0.82.0): 77 evaluation checks, the render
   script, the generated Caddy configurations and three VM tests (server with
   two clients, 13 subtests; Caddy on a proxy host with a client, 12; local
   PostgreSQL, 6). The module without the new options (reverse proxy,
@@ -93,6 +93,7 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 | [Troubleshooting](docs/troubleshooting.md) | error messages and their causes |
 | [Privacy review](docs/privacy-review.md) | LINDDUN PRO: data flow diagram, which personal data is stored where, privacy threats and measures |
 | [Security review](docs/security-review.md) | threats, controls and the test that proves each one; what is logged where |
+| [Changelog](CHANGELOG.md) | what changed in each release |
 | [Roadmap](ROADMAP.md) | what is planned |
 | [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | how to help, how to report vulnerabilities |
 
@@ -114,11 +115,11 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 ```nix
 { ... }:
 let
-  # pin a commit and its hash; replace <commit> and <hash>. Get the hash with
-  #   nix-prefetch-url --unpack https://github.com/NetworkBocian/nixos-netbird-combined/archive/<commit>.tar.gz
+  # pin a release and its hash; replace <hash>. Get the hash with
+  #   nix-prefetch-url --unpack https://github.com/NetworkBocian/nixos-netbird-combined/archive/refs/tags/v0.1.1.tar.gz
   # With the hash Nix checks the download and does not fetch it again.
   netbirdCombined = builtins.fetchTarball {
-    url = "https://github.com/NetworkBocian/nixos-netbird-combined/archive/<commit>.tar.gz";
+    url = "https://github.com/NetworkBocian/nixos-netbird-combined/archive/refs/tags/v0.1.1.tar.gz";
     sha256 = "<hash>";
   };
 in
@@ -186,7 +187,7 @@ as a chapter of the NixOS manual.
 | `secretFiles` | `{ }` | configuration path → secret file, merged in at start (e.g. `"server.authSecret"`) |
 | `environmentFile` | `null` | file with secret `NB_*` variables |
 | `environment` | `{ }` | non-secret `NB_*` variables |
-| `openFirewall` | `false` | with `caddy.enable`: 80/443 tcp and 3478/udp; without: 8080/tcp (only for `proxyAddresses` if set) and 3478/udp |
+| `openFirewall` | `false` | with `caddy.enable`: 80/443 tcp (also on a proxy-only host); where the server runs: 3478/udp, and without Caddy 8080/tcp (only for `proxyAddresses` if set) |
 | `proxyAddresses` | `[ ]` | reverse proxy on another host: open 8080/tcp for these addresses only and trust their `X-Forwarded-For` |
 | `caddy.enable` | `false` | Caddy virtual host with all routes, the dashboard, security headers and `/api/setup` blocked |
 | `caddy.backend` | `null` (local server) | address of netbird-server when Caddy runs on a separate proxy host, e.g. `"10.0.0.3:8080"` (see [`examples/proxy-host.nix`](examples/proxy-host.nix)) |
@@ -265,7 +266,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 bash tests/run.sh            # all checks with a summary (needs flakes; VM tests need KVM)
 nix flake check              # the same without the summary and the format check
 
-nix-build tests -A eval      # without flakes: evaluation checks (71 cases, incl. both examples)
+nix-build tests -A eval      # without flakes: evaluation checks (77 cases, incl. both examples)
 nix-build tests -A render    # render script, seconds, no VM
 nix-build tests -A caddy     # generated Caddy configurations (caddy adapt)
 nix-build tests -A vm        # server and two clients, needs KVM

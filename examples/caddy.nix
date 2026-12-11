@@ -21,7 +21,6 @@
       "server.store.encryptionKey" = "/run/secrets/netbird/store-key";
       "server.auth.sessionCookieEncryptionKey" = "/run/secrets/netbird/cookie-key";
     };
-    settings.server.disableAnonymousMetrics = true;
     # reverseProxy.trustedPeers defaults to localhost, which fits Caddy on this host
 
     # Caddy virtual host for the domain: TLS through ACME, routes for gRPC,
