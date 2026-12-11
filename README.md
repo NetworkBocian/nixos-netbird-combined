@@ -62,7 +62,7 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 
 ## Status
 
-- Tested on NixOS 26.11 (NetBird 0.82.0): 65 evaluation checks, the render
+- Tested on NixOS 26.11 (NetBird 0.82.0): 69 evaluation checks, the render
   script, the generated Caddy configurations and three VM tests (server with
   two clients, 13 subtests; Caddy on a proxy host with a client, 12; local
   PostgreSQL, 6). The module without the new options (reverse proxy,
@@ -119,15 +119,16 @@ in
   services.netbird.combined = {
     enable = true;
     domain = "netbird.example.com";
-    openFirewall = true; # 8080/tcp for a proxy on another host, 3478/udp for STUN
+    openFirewall = true; # 3478/udp for STUN; 8080/tcp only for proxyAddresses
     secretFiles = {
       "server.authSecret" = "/run/secrets/netbird/auth-secret";
       # base64 of exactly 32 bytes: openssl rand -base64 32
       "server.store.encryptionKey" = "/run/secrets/netbird/store-key";
       "server.auth.sessionCookieEncryptionKey" = "/run/secrets/netbird/cookie-key";
     };
-    # address of your reverse proxy; the default trusts only localhost
-    settings.server.reverseProxy.trustedPeers = [ "10.0.0.2/32" ];
+    # reverse proxy on another host: port 8080 is opened for it only, and its
+    # X-Forwarded-For is trusted (the default trusts only localhost)
+    proxyAddresses = [ "10.0.0.2/32" ];
   };
 }
 ```
@@ -167,21 +168,22 @@ as a chapter of the NixOS manual.
 
 ### Options
 
-| Option | Purpose |
-|---|---|
-| `enable` | run `netbird-server` |
-| `package` | package to use (default: `pkgs.netbird-combined`) |
-| `domain` | public domain behind the reverse proxy; sets defaults for the exposed address, the issuer and the dashboard redirect URIs |
-| `settings` | the server's `config.yaml` as a Nix attribute set (no secrets, it is written to the Nix store) |
-| `secretFiles` | configuration path → secret file, merged in at start (e.g. `"server.authSecret"`) |
-| `environmentFile` | file with secret `NB_*` variables |
-| `environment` | non-secret `NB_*` variables |
-| `openFirewall` | open 8080/tcp (reverse proxy) and 3478/udp (STUN) |
-| `proxyAddresses` | reverse proxy on another host: open 8080/tcp for these addresses only and trust their `X-Forwarded-For` |
-| `caddy.enable` | Caddy virtual host with all routes, the dashboard, security headers and `/api/setup` blocked; `caddy.backend` for a separate proxy host |
-| `database.createLocally` | local PostgreSQL for the stores, peer authentication without a password |
-| `setupPat` | the owner setup returns an API token, e.g. for the NetBird Terraform provider |
-| `adminCommand` | install `netbird-server-admin`: password reset, MFA, tokens with the service's configuration (default: on) |
+| Option | Default | Purpose |
+|---|---|---|
+| `enable` | `false` | run `netbird-server` |
+| `package` | `pkgs.netbird-combined` | package to use |
+| `domain` | `null` | public domain behind the reverse proxy; sets defaults for the exposed address, the issuer and the dashboard redirect URIs |
+| `settings` | `{ }` (plus safe defaults, e.g. GeoLite updates off) | the server's `config.yaml` as a Nix attribute set (no secrets, it is written to the Nix store) |
+| `secretFiles` | `{ }` | configuration path → secret file, merged in at start (e.g. `"server.authSecret"`) |
+| `environmentFile` | `null` | file with secret `NB_*` variables |
+| `environment` | `{ }` | non-secret `NB_*` variables |
+| `openFirewall` | `false` | with `caddy.enable`: 80/443 tcp and 3478/udp; without: 8080/tcp (only for `proxyAddresses` if set) and 3478/udp |
+| `proxyAddresses` | `[ ]` | reverse proxy on another host: open 8080/tcp for these addresses only and trust their `X-Forwarded-For` |
+| `caddy.enable` | `false` | Caddy virtual host with all routes, the dashboard, security headers and `/api/setup` blocked |
+| `caddy.backend` | `null` (local server) | address of netbird-server when Caddy runs on a separate proxy host, e.g. `"10.0.0.3:8080"` (see [`examples/proxy-host.nix`](examples/proxy-host.nix)) |
+| `database.createLocally` | `false` | local PostgreSQL for the stores, peer authentication without a password |
+| `setupPat` | `false` | the owner setup returns an API token, e.g. for the NetBird Terraform provider |
+| `adminCommand` | `true` | install `netbird-server-admin`: password reset, MFA, tokens with the service's configuration |
 
 All options are under `services.netbird.combined`.
 
@@ -243,7 +245,7 @@ where, are listed in [docs/security-review.md](docs/security-review.md).
 This is a technical review, not a certification. The module can support
 controls of frameworks such as ISO/IEC 27001/27002, BSI IT-Grundschutz or NIS2
 (for example secret handling, hardening, logging), but compliance is a property
-of an organisation and its processes, not of a module.
+of an organization and its processes, not of a module.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -253,7 +255,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 bash tests/run.sh            # all checks with a summary (needs flakes; VM tests need KVM)
 nix flake check              # the same without the summary and the format check
 
-nix-build tests -A eval      # without flakes: evaluation checks (65 cases, incl. both examples)
+nix-build tests -A eval      # without flakes: evaluation checks (69 cases, incl. both examples)
 nix-build tests -A render    # render script, seconds, no VM
 nix-build tests -A caddy     # generated Caddy configurations (caddy adapt)
 nix-build tests -A vm        # server and two clients, needs KVM

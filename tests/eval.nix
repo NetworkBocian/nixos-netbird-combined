@@ -299,6 +299,35 @@ let
         fw = (evalWith (withProxy // { openFirewall = true; })).config.networking.firewall;
       in
       !(lib.elem 8080 fw.allowedTCPPorts) && lib.elem 3478 fw.allowedUDPPorts;
+    # Caddy on the same host: openFirewall opens 80/443, never 8080
+    openFirewallWithCaddyKeeps8080Closed =
+      let
+        fw =
+          (evalWith (
+            base
+            // {
+              openFirewall = true;
+              caddy.enable = true;
+            }
+          )).config.networking.firewall;
+      in
+      !(lib.elem 8080 fw.allowedTCPPorts)
+      && lib.elem 443 fw.allowedTCPPorts
+      && lib.elem 80 fw.allowedTCPPorts
+      && lib.elem 3478 fw.allowedUDPPorts;
+    openFirewallWithoutProxyWarns = hasWarning "bypassing any reverse proxy" (
+      base // { openFirewall = true; }
+    );
+    openFirewallWithCaddyQuiet =
+      !(hasWarning "bypassing any reverse proxy" (
+        base
+        // {
+          openFirewall = true;
+          caddy.enable = true;
+        }
+      ));
+    openFirewallWithProxyAddressesQuiet =
+      !(hasWarning "bypassing any reverse proxy" (withProxy // { openFirewall = true; }));
     openFirewallWithoutProxyOpens8080 =
       lib.elem 8080
         (evalWith (base // { openFirewall = true; })).config.networking.firewall.allowedTCPPorts;

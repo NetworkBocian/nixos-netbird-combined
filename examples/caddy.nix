@@ -27,14 +27,9 @@
     # Caddy virtual host for the domain: TLS through ACME, routes for gRPC,
     # relay, API and IdP, the dashboard, security headers, /api/setup blocked
     caddy.enable = true;
-  };
 
-  # 8080 stays closed: only Caddy (on this host) talks to it
-  networking.firewall = {
-    allowedTCPPorts = [
-      80
-      443
-    ];
-    allowedUDPPorts = [ 3478 ]; # STUN
+    # 80/443 tcp for Caddy, 3478/udp for STUN; 8080 stays closed, only Caddy
+    # on this host talks to it
+    openFirewall = true;
   };
 }

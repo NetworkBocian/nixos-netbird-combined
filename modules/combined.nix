@@ -65,7 +65,7 @@ let
   settingsFile = json.generate "netbird-server-settings.json" cfg.settings;
 
   # render <credentials-dir> <target>: settings + secrets -> final configuration.
-  # Trailing newlines of the secret files are stripped.
+  # Trailing line endings (LF or CRLF) of the secret files are stripped.
   renderScript = pkgs.writeShellScript "netbird-server-render-config" ''
     set -euo pipefail
     umask 077
@@ -82,21 +82,29 @@ let
     '') secretList}
     ${lib.optionalString (storeKeySecret != null) ''
       # Store key: base64 of exactly 32 bytes (AES-256, util/crypt/crypt.go)
-      key_bytes=$(${pkgs.coreutils}/bin/tr -d '\n' < "$1/${storeKeySecret.name}" \
+      # all whitespace removed, so a Windows line ending (CRLF) does not matter
+      key_bytes=$(${pkgs.coreutils}/bin/tr -d '[:space:]' < "$1/${storeKeySecret.name}" \
         | ${pkgs.coreutils}/bin/base64 -d 2>/dev/null | ${pkgs.coreutils}/bin/wc -c || true)
       [ "$key_bytes" = 32 ] \
         || fail "server.store.encryptionKey must be base64 of exactly 32 bytes (openssl rand -base64 32)"
     ''}
     ${lib.optionalString (ownerPasswordSecret != null) ''
-      if ! ${lib.getExe pkgs.gnugrep} -qE '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$' "$1/${ownerPasswordSecret.name}"; then
-        echo "netbird-server: server.auth.owner.password must be a bcrypt hash (e.g. htpasswd -nbBC 10 \"\" <password> | cut -d: -f2), not plaintext" >&2
+      # exactly one non-empty line, and that line a bcrypt hash (grep alone
+      # would accept a hash followed by further lines)
+      f="$1/${ownerPasswordSecret.name}"
+      lines=$(${lib.getExe pkgs.gnugrep} -c '[^[:space:]]' "$f" || true)
+      if [ "$lines" != 1 ] \
+        || ! ${lib.getExe pkgs.gnugrep} -qE '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}[[:space:]]*$' "$f"; then
+        echo "netbird-server: server.auth.owner.password must be a single bcrypt hash (htpasswd -nBC 12 \"\" | cut -d: -f2 asks for the password), not plaintext" >&2
         exit 1
       fi
     ''}
     ${lib.getExe pkgs.jq} \
       ${lib.concatMapStringsSep " " (s: ''--rawfile ${s.var} "$1/${s.name}"'') secretList} \
       '.${
-        lib.concatMapStrings (s: " | setpath(${s.jqPath}; \$${s.var} | sub(\"\\n+$\"; \"\"))") secretList
+        lib.concatMapStrings (
+          s: " | setpath(${s.jqPath}; \$${s.var} | sub(\"[\\r\\n]+$\"; \"\"))"
+        ) secretList
       }' ${settingsFile} > "$2.tmp"
     # absolute path: netbird-server-admin runs this without the PATH of a NixOS service
     ${pkgs.coreutils}/bin/mv "$2.tmp" "$2"
@@ -669,10 +677,13 @@ in
       type = types.bool;
       default = false;
       description = ''
-        Open the main listen port (TCP, for the reverse proxy) and the STUN
-        ports (UDP). The legacy port 33073 and the metrics port stay closed.
-        With [](#opt-services.netbird.combined.proxyAddresses) set, the main
-        port is only opened for those addresses.
+        Open the ports clients need. With
+        [](#opt-services.netbird.combined.caddy.enable): 80 and 443 (TCP) and
+        the STUN ports (UDP); port 8080 stays closed. Without Caddy: the main
+        listen port (TCP) and the STUN ports; with
+        [](#opt-services.netbird.combined.proxyAddresses) set, the main port
+        only for those addresses, otherwise for everyone (warning). The legacy
+        port 33073 and the metrics port stay closed.
       '';
     };
 
@@ -896,6 +907,13 @@ in
             reachable from every address that can route to this host. Enable the firewall or restrict the
             port elsewhere.
           ''
+        ++
+          lib.optional (cfg.openFirewall && cfg.proxyAddresses == [ ] && !cad.enable && listenPort != null)
+            ''
+              services.netbird.combined: openFirewall opens port ${toString listenPort} (plain HTTP and gRPC, no TLS)
+              to every address, bypassing any reverse proxy; /api/setup is reachable there until an owner
+              exists. Use caddy.enable, or set proxyAddresses to the address of your reverse proxy.
+            ''
         ++ lib.optional ((rp.trustedPeers or [ ]) == [ ]) ''
           services.netbird.combined: settings.server.reverseProxy.trustedPeers is empty, so netbird-server
           trusts X-Forwarded-For from every client (0.0.0.0/0). Set it to the address of your reverse proxy.
@@ -967,7 +985,16 @@ in
 
       networking.firewall = lib.mkMerge [
         (lib.mkIf cfg.openFirewall {
-          allowedTCPPorts = lib.optional (listenPort != null && cfg.proxyAddresses == [ ]) listenPort;
+          # with Caddy on this host, clients use 80/443 and port 8080 stays
+          # closed; otherwise 8080 for everyone unless proxyAddresses limits it
+          allowedTCPPorts =
+            if cad.enable then
+              [
+                80
+                443
+              ]
+            else
+              lib.optional (listenPort != null && cfg.proxyAddresses == [ ]) listenPort;
           allowedUDPPorts = srv.stunPorts;
         })
         (lib.mkIf (cfg.proxyAddresses != [ ] && listenPort != null) {

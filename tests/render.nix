@@ -73,7 +73,7 @@ pkgs.runCommand "netbird-combined-render-test" { nativeBuildInputs = [ pkgs.jq ]
   test "$(stat -c %a good.json)" = 600
 
   setup bad; printf 'plaintext-password\n' > bad/nb-server-auth-owner-password
-  refused bad 'must be a bcrypt hash'
+  refused bad 'must be a single bcrypt hash'
 
   setup empty; : > empty/nb-server-authSecret
   refused empty 'secret file for server.authSecret is empty'
@@ -83,6 +83,20 @@ pkgs.runCommand "netbird-combined-render-test" { nativeBuildInputs = [ pkgs.jq ]
 
   setup short; printf 'c3RvcmUta2V5\n' > short/nb-server-store-encryptionKey
   refused short 'exactly 32 bytes'
+
+  # Windows line endings (CRLF): stripped like LF; store key still accepted
+  setup crlf
+  printf 'relay-secret\r\n' > crlf/nb-server-authSecret
+  printf '%s\r\n' "$key32" > crlf/nb-server-store-encryptionKey
+  printf '%s\r\n' "$hash" > crlf/nb-server-auth-owner-password
+  ${renderScript} crlf crlf.json
+  test "$(jq -r .server.authSecret crlf.json)" = relay-secret
+  test "$(jq -r .server.store.encryptionKey crlf.json)" = "$key32"
+  test "$(jq -r .server.auth.owner.password crlf.json)" = "$hash"
+
+  # owner password: a hash followed by more lines is refused
+  setup twolines; printf '%s\nsecond-line\n' "$hash" > twolines/nb-server-auth-owner-password
+  refused twolines 'must be a single bcrypt hash'
 
   # special characters: kept as they are, only trailing newlines stripped
   setup special

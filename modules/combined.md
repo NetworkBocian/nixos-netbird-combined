@@ -27,11 +27,8 @@ proxy that terminates TLS on port 443. STUN (UDP 3478) is reached directly.
     # Caddy on this host: TLS through ACME, the routes below, the dashboard,
     # security headers and /api/setup blocked
     caddy.enable = true;
-  };
-
-  networking.firewall = {
-    allowedTCPPorts = [ 80 443 ];
-    allowedUDPPorts = [ 3478 ];
+    # with Caddy on this host: 80/443 tcp and 3478/udp; 8080 stays closed
+    openFirewall = true;
   };
 }
 ```
@@ -139,7 +136,7 @@ encrypted fields of the database (for example user e-mail addresses and names)
 become unreadable.
 
 `server.auth.owner.password`, if used, must contain a bcrypt hash, for example
-from `nix-shell -p apacheHttpd --run 'htpasswd -nBC 10 ""' | cut -d: -f2`
+from `nix-shell -p apacheHttpd --run 'htpasswd -nBC 12 ""' | cut -d: -f2`
 (asks for the password, so it does not end up in the shell history). The
 service refuses to start with a plaintext value.
 
@@ -246,8 +243,10 @@ What is left to the administrator:
 - With a reverse proxy other than the Caddy part, block `/api/setup` there:
   until an owner exists, anyone who reaches it can create the owner account.
 - Keep the firewall enabled: the metrics port (9090) and the legacy gRPC port
-  (33073, without TLS) listen on all addresses. With `openFirewall` and no
-  `proxyAddresses`, port 8080 is open to every source.
+  (33073, without TLS) listen on all addresses. With `openFirewall`, no
+  `proxyAddresses` and no Caddy part, port 8080 is open to every source; the
+  module warns about that, because clients could then bypass the proxy and
+  reach `/api/setup` directly.
 - netbird-server sends anonymous usage statistics (counts of accounts, peers,
   rules and similar, the version and an installation ID) to
   `metrics.netbird.io` unless `settings.server.disableAnonymousMetrics = true`.

@@ -44,6 +44,8 @@ VM tests `vm`, `vm-proxy` and `vm-postgres` (subtest names in quotes).
 | port 8080 (plain HTTP, gRPC) reachable from everywhere | closed by default; `proxyAddresses` opens it for the proxy only (iptables or nftables) | eval: `proxyAddressesIptables`, `proxyAddressesNftables`; vm-proxy: "port 8080 is open for the proxy only" |
 | clickjacking, MIME sniffing, downgrade to HTTP | security headers in the Caddy part (HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), `Server` header removed | vm-proxy: "dashboard and security headers" |
 | metrics and the legacy gRPC port reachable | not opened in the firewall | vm: "metrics endpoint", "ports and firewall" |
+| `openFirewall` opens 8080 to everyone, so clients bypass the proxy (and `/api/setup`) | with the Caddy part, `openFirewall` opens 80/443 instead of 8080; without Caddy and `proxyAddresses`, a warning | eval: `openFirewallWithCaddyKeeps8080Closed`, `openFirewallWithoutProxyWarns`, `exampleKeeps8080Closed` |
+| a secret file with Windows line endings (CRLF) is read differently by the checks and by netbird-server | line endings (LF and CRLF) are stripped consistently; the owner password file must contain exactly one line | render tests `crlf`, `twolines` |
 | the NixOS firewall is disabled, so `openFirewall` and `proxyAddresses` protect nothing | warning at evaluation | eval: `firewallDisabledWarns`, `firewallDisabledWithoutFirewallOptionsQuiet` |
 | a client forges `X-Forwarded-For` through the proxy | Caddy replaces it with the client's address (no trusted proxies in front of Caddy) | vm-proxy: "a forged X-Forwarded-For from the client does not reach the server" |
 | login and API over plain HTTP | Caddy redirects HTTP to HTTPS | vm-proxy: "plain HTTP is redirected to HTTPS" |

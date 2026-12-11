@@ -9,7 +9,7 @@ otherwise.
 |---|---|---|
 | `secret file for <path> is empty` | a file in `secretFiles` is empty (for example a secret manager failed) | fill the file; the module refuses to start instead of letting netbird-server generate a new store key |
 | `server.store.encryptionKey must be base64 of exactly 32 bytes` | wrong key format | `openssl rand -base64 32`; for an existing installation restore the original key instead |
-| `server.auth.owner.password must be a bcrypt hash` | plaintext owner password | create a bcrypt hash, see the manual chapter |
+| `server.auth.owner.password must be a single bcrypt hash` | plaintext owner password, or more than one line in the file | create a bcrypt hash, see the manual chapter |
 | `FATL … geolocation … no such host`, then `start-limit-hit` | no internet access and `disableGeoliteUpdate = false` | keep the module's default `true`, or set `NB_DISABLE_GEOLOCATION=true` |
 | fails right after setting `localAuthDisabled = true` | no other identity provider is configured | add one first, or set it back to `false` |
 
@@ -19,6 +19,7 @@ otherwise.
 |---|---|
 | `… would end up in the Nix store` | a secret in `settings` or `environment`; move it to `secretFiles` or `environmentFile` |
 | `… must be CIDRs` | an entry like `10.0.0.2` without `/32`, or an invalid one (`10.0.0.1/99`, `10.0.0.01/32`, `:::/64`); netbird-server would silently ignore it. IPv4-mapped IPv6 (`::ffff:10.0.0.1/128`) is not accepted either: write the IPv4 form |
+| `openFirewall opens port 8080 … bypassing any reverse proxy` | without the Caddy part and without `proxyAddresses`, port 8080 is open to everyone; enable `caddy.enable` or set `proxyAddresses` |
 | `… which is disabled (networking.firewall.enable = false)` | `openFirewall` and `proxyAddresses` only add rules to the NixOS firewall; without it, port 8080 is open to every address that can reach the host. Enable the firewall or block the port elsewhere |
 | `trustedPeers is empty` | netbird-server would trust `X-Forwarded-For` from every client; set the reverse proxy address or keep the default |
 | `secretFiles contains keys that are not known secret fields` | probably a typo; netbird-server ignores unknown fields |
