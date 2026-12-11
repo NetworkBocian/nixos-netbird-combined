@@ -4,7 +4,7 @@ Notable changes of the module `services.netbird.combined`. Versions are git
 tags; the module follows the `netbird-combined` package of the NixOS channel
 it is tested on (NixOS 26.11, NetBird 0.82.0).
 
-## Unreleased
+## v0.1.2 (2026-12-12)
 
 ### Changed
 

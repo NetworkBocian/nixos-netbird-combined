@@ -116,10 +116,10 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 { ... }:
 let
   # pin a release and its hash; replace <hash>. Get the hash with
-  #   nix-prefetch-url --unpack https://github.com/NetworkBocian/nixos-netbird-combined/archive/refs/tags/v0.1.1.tar.gz
+  #   nix-prefetch-url --unpack https://github.com/NetworkBocian/nixos-netbird-combined/archive/refs/tags/v0.1.2.tar.gz
   # With the hash Nix checks the download and does not fetch it again.
   netbirdCombined = builtins.fetchTarball {
-    url = "https://github.com/NetworkBocian/nixos-netbird-combined/archive/refs/tags/v0.1.1.tar.gz";
+    url = "https://github.com/NetworkBocian/nixos-netbird-combined/archive/refs/tags/v0.1.2.tar.gz";
     sha256 = "<hash>";
   };
 in
