@@ -137,9 +137,12 @@ configuration. Example with Keycloak:
 4. If the login ends with "Internal Server Error" and the log of netbird-server
    says `missing "name" claim`, add a mapper in Keycloak that puts the user name
    into the `name` claim of the ID token.
-5. Log out, log in with the new provider, and approve the user as owner under
+5. Keep the data minimal: send only the claims NetBird needs (`openid`,
+   `email`, `profile` and the groups you use); in Keycloak, turn
+   "Full scope allowed" off for the client.
+6. Log out, log in with the new provider, and approve the user as owner under
    *Team → Users*.
-6. Optional: hide the local login with
+7. Optional: hide the local login with
    `settings.server.auth.localAuthDisabled = true` once the provider works.
    netbird-server does not start with local login disabled and no other
    provider.

@@ -411,6 +411,13 @@ let
     );
     noDefaultRouteWarningByDefault = !(hasWarning "trusts X-Forwarded-For from every client" base);
 
+    # privacy by default: no usage statistics unless enabled
+    anonymousMetricsOffByDefault =
+      (evalWith base).config.services.netbird.combined.settings.server.disableAnonymousMetrics;
+    anonymousMetricsCanBeEnabled =
+      !(evalWith (lib.recursiveUpdate base { settings.server.disableAnonymousMetrics = false; }))
+      .config.services.netbird.combined.settings.server.disableAnonymousMetrics;
+
     # admin command
     adminCommandByDefault =
       lib.any (p: (p.name or "") == "netbird-server-admin")

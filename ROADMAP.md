@@ -43,6 +43,8 @@ Planned:
       OWASP cross-check, see [docs/security-review.md](docs/security-review.md)
 - [ ] **Alerting example**: notify when `netbird-server` fails or restarts
       repeatedly (systemd `OnFailure=` or Prometheus rules)
+- [ ] **Caddy access log retention and address masking** as options of the
+      Caddy part (privacy review T06)
 - [ ] **Content-Security-Policy** for the dashboard (the upstream container
       image sets one in its nginx)
 

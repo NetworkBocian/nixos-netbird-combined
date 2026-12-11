@@ -35,16 +35,24 @@ empty host to two connected devices.
 ## How it fits together
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400, "htmlLabels": true}}}%%
 flowchart TB
-    clients["<b>NetBird clients and browsers</b>"]
-    proxy["<b>Reverse proxy</b> (Caddy part of this module)<br/>/api, /oauth2, /relay, gRPC → netbird-server<br/>/api/setup → 403<br/>everything else → dashboard files"]
-    server["<b>netbird-server</b><br/>management · signal · relay · STUN · identity provider (Dex)"]
-    ext["optional: Keycloak or another OIDC provider"]
+    clients["<b>NetBird clients</b><br/>and browsers"]
+    proxy["<b>Reverse proxy</b> · Caddy part<br/>API, IdP, relay, gRPC → server<br/>/api/setup → 403<br/>everything else → dashboard"]
+    server["<b>netbird-server</b><br/>management · signal · relay<br/>STUN · login (Dex)"]
+    ext["optional: Keycloak or<br/>another OIDC provider"]
 
     clients -->|"HTTPS, TCP 443"| proxy
-    proxy -->|"HTTP and gRPC (h2c), TCP 8080"| server
-    clients -.->|"STUN, UDP 3478, directly"| server
+    proxy -->|"h2c, TCP 8080"| server
+    clients -.->|"STUN, UDP 3478"| server
     server -.-> ext
+
+    classDef actor fill:#EFEFEF,stroke:#5E5E5E,color:#2C2C2C
+    classDef process fill:#EEEDFE,stroke:#534AB7,color:#26215C
+    classDef optional fill:#EFEFEF,stroke:#5E5E5E,color:#2C2C2C,stroke-dasharray:4 3
+    class clients actor
+    class proxy,server process
+    class ext optional
 ```
 
 Clients reach the server through the reverse proxy (HTTPS) and send STUN
@@ -62,7 +70,7 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 
 ## Status
 
-- Tested on NixOS 26.11 (NetBird 0.82.0): 69 evaluation checks, the render
+- Tested on NixOS 26.11 (NetBird 0.82.0): 71 evaluation checks, the render
   script, the generated Caddy configurations and three VM tests (server with
   two clients, 13 subtests; Caddy on a proxy host with a client, 12; local
   PostgreSQL, 6). The module without the new options (reverse proxy,
@@ -83,6 +91,7 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 | [Manual chapter](modules/combined.md) | options, reverse proxy, secrets, PostgreSQL, monitoring, GeoLite, backups, security and privacy |
 | [Operations](docs/operations.md) | backups, restore, updates, rotating secrets, external identity provider, emergency login |
 | [Troubleshooting](docs/troubleshooting.md) | error messages and their causes |
+| [Privacy review](docs/privacy-review.md) | LINDDUN PRO: data flow diagram, which personal data is stored where, privacy threats and measures |
 | [Security review](docs/security-review.md) | threats, controls and the test that proves each one; what is logged where |
 | [Roadmap](ROADMAP.md) | what is planned |
 | [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | how to help, how to report vulnerabilities |
@@ -216,8 +225,9 @@ All options are under `services.netbird.combined`.
 
 The module was reviewed with
 [STRIDE](https://learn.microsoft.com/azure/security/develop/threat-modeling-tool-threats)
-(threats at the boundary Nix evaluation → render script → service) and a short
-[LINDDUN](https://linddun.org/) pass (personal data). The findings
+(threats at the boundary Nix evaluation → render script → service) and
+[LINDDUN](https://linddun.org/) PRO (personal data, with a data flow diagram,
+see [docs/privacy-review.md](docs/privacy-review.md)). The findings
 were fixed in the module and are covered by tests:
 
 - secrets cannot end up in the world-readable Nix store (through `settings`,
@@ -255,7 +265,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 bash tests/run.sh            # all checks with a summary (needs flakes; VM tests need KVM)
 nix flake check              # the same without the summary and the format check
 
-nix-build tests -A eval      # without flakes: evaluation checks (69 cases, incl. both examples)
+nix-build tests -A eval      # without flakes: evaluation checks (71 cases, incl. both examples)
 nix-build tests -A render    # render script, seconds, no VM
 nix-build tests -A caddy     # generated Caddy configurations (caddy adapt)
 nix-build tests -A vm        # server and two clients, needs KVM

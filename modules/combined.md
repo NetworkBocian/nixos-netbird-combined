@@ -247,10 +247,15 @@ What is left to the administrator:
   `proxyAddresses` and no Caddy part, port 8080 is open to every source; the
   module warns about that, because clients could then bypass the proxy and
   reach `/api/setup` directly.
-- netbird-server sends anonymous usage statistics (counts of accounts, peers,
-  rules and similar, the version and an installation ID) to
-  `metrics.netbird.io` unless `settings.server.disableAnonymousMetrics = true`.
-  GeoLite databases are downloaded from `pkgs.netbird.io`.
+- netbird-server would send anonymous usage statistics (counts of accounts,
+  peers, rules and similar, the version and an installation ID) to
+  `metrics.netbird.io` every 12 hours. The module turns this off by default
+  (`settings.server.disableAnonymousMetrics = true`); set it to `false` to
+  send them. GeoLite databases are downloaded from `pkgs.netbird.io`.
+- netbird-server stores, per peer, its connection address with country and
+  city (from GeoLite), host name, operating system, serial number and last
+  activity, and keeps an activity log without automatic expiry. See
+  `docs/privacy-review.md` in the repository for the full data inventory.
 - New accounts get a policy named `Default` that lets all peers reach each other.
   It cannot be disabled in the combined configuration; restrict or replace it in
   the dashboard under *Access Control*.

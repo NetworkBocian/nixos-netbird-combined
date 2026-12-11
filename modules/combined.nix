@@ -502,6 +502,18 @@ in
                   to turn geolocation off entirely.
                 '';
               };
+              disableAnonymousMetrics = mkOption {
+                type = types.bool;
+                default = true;
+                description = ''
+                  Do not send anonymous usage statistics to `metrics.netbird.io`.
+                  Upstream sends them by default every 12 hours: counts of
+                  accounts, users, peers, rules and similar, the version and an
+                  installation ID; the receiver also sees the server's address.
+                  Off by default here (privacy by default, GDPR Art. 25); set to
+                  `false` to support NetBird with these statistics.
+                '';
+              };
               reverseProxy = mkOption {
                 default = { };
                 description = "Reverse proxy in front of the server.";

@@ -5,7 +5,8 @@ Two reviews so far:
 
 | Date | Scope | Method |
 |---|---|---|
-| 2026-12-06 | the module core: Nix evaluation → render script → service | [STRIDE](https://learn.microsoft.com/azure/security/develop/threat-modeling-tool-threats) for threats, a short [LINDDUN](https://linddun.org/) pass for personal data |
+| 2026-12-06 | the module core: Nix evaluation → render script → service | [STRIDE](https://learn.microsoft.com/azure/security/develop/threat-modeling-tool-threats) for threats, LINDDUN categories as a checklist for personal data |
+| 2026-12-11 | personal data | [LINDDUN](https://linddun.org/) PRO with a data flow diagram, see [privacy-review.md](privacy-review.md) |
 | 2026-12-08 | the options added since: Caddy part, `proxyAddresses`, local PostgreSQL, `setupPat`, `netbird-server-admin`; logging | the same |
 
 This is a technical review of the module, not an audit of NetBird itself and
@@ -61,12 +62,15 @@ VM tests `vm`, `vm-proxy` and `vm-postgres` (subtest names in quotes).
 
 ### Personal data (LINDDUN)
 
+The full analysis with data flow diagram, data inventory and 14 threats is in
+[privacy-review.md](privacy-review.md). Summary:
+
 | Data | Where | Note |
 |---|---|---|
 | user e-mail addresses and names | database, encrypted with the store key | lost store key = lost data; keep it with the backups |
 | peer names, IP addresses, operating systems, login times, activity log | database | in every backup; plan retention and access |
 | client IP addresses, request paths, user agents | Caddy access log `/var/log/caddy/access-<domain>.log` | the `Authorization` header (API token) is not logged in clear text (vm-proxy: "logs: Caddy access log without credentials"); Caddy rotates the file, retention via `roll_keep`/`roll_keep_for` in `services.caddy.virtualHosts.<name>.logFormat` |
-| anonymous usage statistics | sent to `metrics.netbird.io` | off with `settings.server.disableAnonymousMetrics = true` |
+| anonymous usage statistics | would go to `metrics.netbird.io` | off by default in the module (eval: `anonymousMetricsOffByDefault`) |
 
 ## Mapping to OWASP Top 10:2025 and CWE Top 25
 
