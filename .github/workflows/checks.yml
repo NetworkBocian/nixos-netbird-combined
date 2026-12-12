@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [vm, vm-proxy, vm-postgres]
+        check: [vm, vm-proxy, vm-postgres, vm-guide]
     steps:
       - uses: actions/checkout@v4
       - name: enable KVM

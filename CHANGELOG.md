@@ -4,6 +4,23 @@ Notable changes of the module `services.netbird.combined`. Versions are git
 tags; the module follows the `netbird-combined` package of the NixOS channel
 it is tested on (NixOS 26.11, NetBird 0.82.0).
 
+## Unreleased
+
+### Documentation
+
+- `docs/getting-started.md` rewritten: 13 steps, each with the reason, commands
+  to copy, the expected output and what to do if it differs; prerequisite
+  checks, owner setup with `jq` (passwords with any characters), setup key
+  without echo, connection types, backups and a table of common problems.
+- Local setup without a domain (`netbird.home.arpa`, `tls internal`, trusting
+  Caddy's CA) in step 2.
+
+### Tests
+
+- New VM test `vm-guide`: runs the commands of the getting started guide as
+  they are written there, with the local setup; the evaluation fails if the
+  guide and the test drift apart.
+
 ## v0.1.2 (2026-12-12)
 
 ### Changed

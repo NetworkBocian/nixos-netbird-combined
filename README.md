@@ -26,7 +26,8 @@ and is meant to be contributed to nixpkgs.
   to it
 - optional: a local PostgreSQL, and `netbird-server-admin` for password resets,
   MFA and tokens
-- tests for all of it (evaluation checks and three VM tests) and a
+- tests for all of it (evaluation checks and four VM tests, one of them
+  following the getting started guide) and a
   [security review](docs/security-review.md) that maps each control to its test
 
 **Start here:** [Getting started](docs/getting-started.md) takes you from an
@@ -71,11 +72,11 @@ WireGuard (UDP), or through the relay if a direct connection fails.
 ## Status
 
 - Tested on NixOS 26.11 (NetBird 0.82.0): 77 evaluation checks, the render
-  script, the generated Caddy configurations and three VM tests (server with
+  script, the generated Caddy configurations and four VM tests (server with
   two clients, 13 subtests; Caddy on a proxy host with a client, 12; local
-  PostgreSQL, 6). The module without the new options (reverse proxy,
-  PostgreSQL, `setupPat`) was also tested against nixpkgs master `2f1f930b`
-  (NetBird 0.83.2).
+  PostgreSQL, 6; the getting started guide, 9). The module without the new
+  options (reverse proxy, PostgreSQL, `setupPat`) was also tested against
+  nixpkgs master `2f1f930b` (NetBird 0.83.2).
 - Running in a homelab since 2026-12-05 in an unprivileged Incus (LXC)
   container behind Caddy, with Keycloak as an additional identity provider
   behind the embedded Dex. Restore from backup, start without internet,
@@ -272,6 +273,7 @@ nix-build tests -A caddy     # generated Caddy configurations (caddy adapt)
 nix-build tests -A vm        # server and two clients, needs KVM
 nix-build tests -A vm-proxy     # server, Caddy proxy host and a client
 nix-build tests -A vm-postgres  # server with a local PostgreSQL
+nix-build tests -A vm-guide     # the getting started guide, local setup without a domain
 ```
 
 Without flakes, use `-I nixpkgs=<path or tarball>` to test against another
@@ -288,6 +290,12 @@ nixpkgs.
   from the proxy only.
 - `vm-postgres` checks the databases, their owner, that no SQLite files are
   used and that the data survives a restart.
+- `vm-guide` follows [getting started](docs/getting-started.md) with the
+  local setup (`netbird.home.arpa`, `tls internal`): it runs the guide's
+  commands as they are written there (secrets, store key check, server checks,
+  checks from outside, owner with a password full of special characters, the
+  setup key file), and two clients join and ping each other. The evaluation
+  fails if one of these commands is changed in the guide but not in the test.
 
 ## Problems this addresses
 

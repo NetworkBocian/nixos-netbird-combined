@@ -4,7 +4,7 @@
 # Usage, from the repository root:
 #   bash tests/run.sh                 # everything
 #   bash tests/run.sh eval vm-proxy   # selected checks
-# Checks: format eval render caddy vm vm-proxy vm-postgres
+# Checks: format eval render caddy vm vm-proxy vm-postgres vm-guide
 #
 # Needs Nix with the experimental features nix-command and flakes; the VM tests
 # need KVM. nixpkgs comes from flake.lock. Logs go to $LOGDIR (default
@@ -14,7 +14,7 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 flake="path:$PWD"
-all=(format eval render caddy vm vm-proxy vm-postgres)
+all=(format eval render caddy vm vm-proxy vm-postgres vm-guide)
 if [ "$#" -gt 0 ]; then checks=("$@"); else checks=("${all[@]}"); fi
 
 logdir="${LOGDIR:-$HOME/netbird-test-logs/$(date +%Y%m%d-%H%M%S)}"

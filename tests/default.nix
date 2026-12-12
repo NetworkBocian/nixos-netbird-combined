@@ -7,6 +7,7 @@
 #   nix-build tests -A vm       # VM test (server + two clients, needs KVM)
 #   nix-build tests -A vm-proxy     # VM test: Caddy on a proxy host, firewall, headers
 #   nix-build tests -A vm-postgres  # VM test: local PostgreSQL
+#   nix-build tests -A vm-guide     # VM test: docs/getting-started.md, local setup
 #   bash tests/run.sh           # all of them with a summary (needs flakes)
 #   nix-instantiate --eval --strict --json -E 'import ./tests/eval.nix { }'   # as JSON
 # nixpkgs comes from <nixpkgs>; use -I nixpkgs=<path or tarball> for another version.
@@ -79,4 +80,5 @@ in
   vm = vmTest ./netbird-combined.nix;
   vm-proxy = vmTest ./proxy.nix;
   vm-postgres = vmTest ./postgres.nix;
+  vm-guide = vmTest ./guide.nix;
 }
